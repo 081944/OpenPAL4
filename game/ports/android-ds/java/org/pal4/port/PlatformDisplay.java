@@ -2,9 +2,8 @@ package org.pal4.port;
 
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.view.ViewGroup;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.content.SharedPreferences;
 
 final class PlatformDisplay {
@@ -19,13 +18,10 @@ final class PlatformDisplay {
         return version.length() <= 40 ? version : "ds-c" + BuildConfig.VERSION_CODE;
     }
 
-    static Runnable addSettings(LinearLayout content) {
-        SharedPreferences prefs = AndroidGameSettings.displaySettings(content.getContext());
-        CheckBox option = new CheckBox(content.getContext());
-        option.setText("双屏模式（副屏显示地图和队伍）");
-        option.setChecked(prefs.getBoolean(ENABLED, false));
-        option.setMinHeight(Math.round(48 * content.getResources().getDisplayMetrics().density));
-        content.addView(option, -1, -2);
+    static Runnable addSettings(LauncherSettingsDialog dialog) {
+        SharedPreferences prefs = AndroidGameSettings.displaySettings(dialog.getContext());
+        CompoundButton option = dialog.toggle(LauncherSettingsDialog.GRAPHICS, "双屏模式",
+            "在副屏显示地图、队伍和菜单。", prefs.getBoolean(ENABLED, false));
         return () -> prefs.edit().putBoolean(ENABLED, option.isChecked()).apply();
     }
 

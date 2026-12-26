@@ -48,6 +48,10 @@ public:
     void CaptureBattleWindow(sdl_game::BattleHud&,int lowerWidth);
     void HandleBattleTap(const sdl_game::BattleTap&);
 #endif
+#ifdef __ANDROID__
+    bool JointAttackPromptVisible() const;
+    bool TouchSelectorVisible() const;
+#endif
 #endif
     void PumpAudio();
     sdl_game::CombatInputObservation ObserveInput() const;

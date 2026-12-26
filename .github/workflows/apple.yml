@@ -6,6 +6,9 @@ on:
       update_repo:
         type: string
         default: ''
+      release_notes:
+        type: string
+        default: ''
       port:
         description: Select ios, macos, or both Apple ports
         type: string
@@ -85,6 +88,9 @@ jobs:
             launcher/ports/apple/tests/crash_upload_tests.mm \
             launcher/ports/apple/apple_crash_upload.mm -o build/check-crash
           build/check-crash
+          clang++ -std=c++20 -fobjc-arc -I. -framework Foundation \
+            launcher/ports/apple/tests/launcher_text_tests.mm -o build/check-launcher-text
+          build/check-launcher-text
 
       - name: Compile OpenPAL4
         run: cmake --build build/apple --target OpenPAL4 --parallel 3
@@ -117,6 +123,11 @@ jobs:
           clang++ -std=c++20 -fobjc-arc -I. -framework Foundation '-DPAL4_APPLE_UPDATE_REPO="test/OpenPAL4"' \
             "${sources[@]}" -o build/check-update
           build/check-update "$CHANNEL" "output/updates/$CHANNEL.json" output/*.${{ env.EXTENSION }}
+          if [[ "$PORT" == macos ]]; then
+            clang++ -std=c++20 -fobjc-arc -I. -framework Foundation -framework AppKit \
+              launcher/ports/apple/tests/install_update_tests.mm launcher/ports/macos/install_update.mm -o build/check-install
+            build/check-install "$CHANNEL" "output/updates/$CHANNEL.json" output/*.zip
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
