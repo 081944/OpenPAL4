@@ -6,7 +6,7 @@
 
 - 包名：`com.pal4.zhaowen`
 - 应用名：仙剑奇侠传四
-- 图标：取自 Steam 原版 `launch.exe` 内嵌的 32×32「仙剑」书法图标，放大为单张普通图标 `app_icon.png`（原件留档 `docs/pal4-win-icon-source.png`）
+- 图标：取自 Steam 原版 `launch.exe` 内嵌的 32×32「仙剑」书法图标，放大为单张普通图标 `app_icon.png`
 - 目标架构：`arm64-v8a`，API 16（HarmonyOS NEXT / OpenHarmony）
 - 运行依赖：`libSDL3.so`（OHOS 已适配版，含 `provideArkTSObjects`）、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0`，均放在 `ohos-app/entry/libs/arm64-v8a/`
 
@@ -15,7 +15,7 @@
 ```
 EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
   -> Index.ets 挂载 XComponent({ type: SURFACE, libraryname: 'SDL3' })
-  -> 首次启动选择 PAL4.pal4data 并解压到 filesDir
+  -> 首次启动选择导入 PAL4.pal4data，或从 Steam 下载并校验安装原版资源到 filesDir
   -> SDL3 OHOS 后端 dlopen("libmain.so") -> SDL_main()
        libmain.so = 共享 Vulkan 播放器 + harmony_player_host.cpp + ohos_sdl_vulkan_host.cpp
        + 运行时释放内嵌 SPIR-V 着色器（pal4::ohos::k*Spv）
@@ -38,6 +38,7 @@ EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
 - **存档导入 / 导出（成套槽位）**：把 PC 存档 `0.dat` / `0.png` 推到应用 `filesDir`，启动时 `PrepareSaveRoot` 迁入 `saves/save/0.*`（不覆盖已有槽位）。游戏内齿轮菜单提供「游戏存档导入 / 导出」：面板按纯数字槽位成套展示并勾选 `<slot>.dat` + `<slot>.png`；**导出**将选中槽位通过 `zlib.compressFiles` 打包为单个 `PAL4_saves_<时间戳>.zip`，一次 `DocumentViewPicker.save()` 即可完成，不再逐个选择文件；**导入**支持 ZIP 存档包或散装 `.dat`/`.png`，先全部读入内存做成套校验（缺任一文件且目标目录也无配对时拒绝该槽位，避免半套存档），再按重名策略处理冲突：`自动改名`（默认，分配 0–99 内空闲槽位并自动带入已有配对文件）、`覆盖`、`跳过`，冲突与改名明细在面板状态区显示。文档 URI 与沙箱文件统一用 1 MiB 分块 `readSync`/`writeSync`，`options.offset` 必须按已传输字节推进（固定 0 会反复读文件头导致 ANR），并以 `statSync().size` 作为循环上界。
 - **齿轮设置面板**：左上角 `⚙` 按钮打开 `SettingsMenu`（配置面板居中显示），可切换全屏/窗口模式、开关虚拟按键显示、编辑模式下拖动单个按键位置、按「移动圆盘 / 视角圆盘 / 确认取消 / 战斗按键」四组调整大小、恢复默认布局及存档导入/导出入口。打开配置页时虚拟按键保持可见，便于边调位置/大小边实时预览；点「编辑位置」居中面板切换为「完成编辑」。`PadSettingsService.ets` 把布局和显示覆盖按 `deviceInfo.deviceType` 持久化到 `preferences`，原地更新 `@Observed` 元素属性，由 `@Link` + `@ObjectLink` 实时刷新；默认移动圆盘下移至 `(18, 62)` 避让左上齿轮。**屏幕尺寸必须用 `px2vp(windowRect.width/height)` 换算后传入 `PadSettingsService.init()`**，因为 `.position/.width` 使用 vp，直接传 px 会使右侧视角圆盘与确认/取消键落到屏幕外；布局版本为 6。`SaveManagerView` 用独立全屏 `HitTestMode.Block` 遮罩层屏蔽底层输入，面板按钮保持可点击。
 - **战斗结算页气条适配**：`CombatEndingScoreUpdater::UpdateActorRow` 中「气」的数值与进度条同源（均为 `CurrentStat(8)`），满宽取同排 HP/MP/气三条缓存宽度的最大正值（避免鸿蒙布局未稳定时气条缓存成 45~50dp 的偏小正数导致气值 100/100 时条只有 60%~70%），全非正时回退 `102/800`；`ControlPageView::SetSize` 对结算页 `ImgHp/ImgMp/ImgRage` 进度条强制 `overflow:hidden; clip:always` 并让子 `.sprite.normal` 采用 `width:100%; height:100%`，避免子图保持固定自然宽度溢出父容器导致「气值涨了条不动」。战斗流程与自动战斗规则均沿用上游原版，鸿蒙端无专属自动胜利逻辑。
+- **Steam 资源直下（与 Android 端实现不同）**：Android 端走 Kotlin 的 `SteamCdn`/`SteamDepotDownload`；鸿蒙端用 ArkTS + C++ 独立实现，`entry/src/main/ets/steam/` 负责 CM 登录（账密/手机令牌/扫码）、depot 清单与分块下载、后台 `MODE_TASK_KEEPING` 保活与单条进度通知、Steam 云存档同步，`entry/src/main/cpp/steam_codec/` 提供 LZMA/zlib 解码，4 MiB 分块只读校验后 `rename` 零拷贝安装。首次引导页与游戏内入口均可选「从 Steam 下载资源」，与本地 `PAL4.pal4data` 导入并存；高清 UI 皮肤等运行时资源由 Steam 下载获取，不随源码入库。
 - **2in1 鼠标/键盘输入**：`Index.ets` 的 `onKeyEvent` 将物理键码经 `ohKeyToSdlKey()` 映射后由 `pal4Input.injectKey()` 注入并同步 `SDL_GetKeyboardState()`，规避 SDL3 OHOS 原生键盘回调在 2in1 上不稳定的问题；`onMouse` 转发右键按下/抬起与相对位移到 `libpal4input.so`，右键拖动位移经 `SDL_USEREVENT(code=2)` 直达 `cameraMouseX/Y`，绕开 `sdl2-compat` 丢失 `SDL_MOUSEMOTION.state` 中 `SDL_BUTTON_RMASK` 的问题（左键仍用于场景交互）。
 
 ## 签名与构建
