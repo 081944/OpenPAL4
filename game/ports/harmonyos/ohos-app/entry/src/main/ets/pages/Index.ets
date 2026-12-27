@@ -1002,11 +1002,10 @@ struct Index {
             onMoveEnd: (): void => { this.onPadMoveEnd(); }
           })
         }
-        if (!this.feedbackOpen && !this.movieOpen && !this.combatOpen &&
+        if (!this.feedbackOpen && !this.menuOpen && !this.movieOpen && !this.combatOpen &&
             !this.dialogOpen && !this.settingsOpen && !this.saveManagerOpen && !this.editingKeys) {
         // 中间顶部：[PAL4_OHOS 路线] Steam 直下入口与唯一的问题反馈入口并排显示，
-        // 标题主菜单与游戏实景均可见（主菜单 menuOpen=true 时不再隐藏）；
-        // 战斗、播片、对话、反馈面板、设置与存档页下隐藏，避免遮挡游戏内按钮。
+        // 避免两个圆角矩形按钮居中重叠；文字输入辅助对话框仅在反馈面板打开后使用。
         // 物理键盘接入时仍保留此入口。
         Column() {
           Row() {
@@ -1054,8 +1053,7 @@ struct Index {
         .height('100%')
         .hitTestBehavior(HitTestMode.Transparent)
         }
-        // [PAL4_OHOS] 临时诊断入口与沙盒日志面板已隐藏（排查完成，保留代码便于恢复）。
-        /*
+        // [PAL4_OHOS 诊断] 临时沙盒清理入口：主菜单与实景均可见，避开右上角播片跳过按钮。
         if (!this.diagOpen && this.fullWarmupPercent < 0) {
           Column() {
             Text('诊断')
@@ -1076,7 +1074,6 @@ struct Index {
             this.diagLogStatus = InputLogService.sizeText();
           })
         }
-        */
         // WASD 移动圆盘 + 自由视角圆盘 + 右侧确认 / 取消虚拟键；
         // 监控到物理键盘接入时隐藏，仅保留自动对话、快进与问题反馈。
         // 齿轮配置页居中且背景透明穿透，打开配置页时仍显示虚拟按键，方便实时调节位置与大小。
@@ -1191,7 +1188,6 @@ struct Index {
           .justifyContent(FlexAlign.Center)
           .backgroundColor('#E6101018')
         }
-        /*
         // [PAL4_OHOS 诊断] 临时沙盒清理面板，二次确认后执行并重启应用。
         if (this.diagOpen) {
           Column() {
@@ -1268,7 +1264,6 @@ struct Index {
           .position({ x: '50%', y: '50%' })
           .translate({ x: '-50%', y: '-50%' })
         }
-        */
       } else {
         Column() {
           Text('仙剑奇侠传四 · OpenPAL4')

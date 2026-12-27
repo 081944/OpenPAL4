@@ -14,12 +14,9 @@ export class InputLogService {
   private static path: string = '';
   private static initialized: boolean = false;
 
-  // [PAL4_OHOS] 输入日志已停用（排查完成，日常运行不再写沙盒日志文件）。
-  // 需要重新排查时，取消下面 init/append 中的注释即可恢复，无需改动调用方。
   static init(ctx: common.UIAbilityContext): void {
     if (InputLogService.initialized) return;
     InputLogService.initialized = true;
-    /*
     const dir: string = ctx.filesDir + '/logs';
     try {
       if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
@@ -33,20 +30,15 @@ export class InputLogService {
       hilog.error(DOMAIN, TAG, 'setLogFile failed: %{public}s', `${e}`);
     }
     InputLogService.append('ARKTS session start');
-    */
-    void ctx;
   }
 
   static append(line: string): void {
     if (InputLogService.path.length === 0) return;
-    /*
     try {
       pal4Input.appendLog(line);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'appendLog failed: %{public}s', `${e}`);
     }
-    */
-    void line;
   }
 
   static clear(): boolean {

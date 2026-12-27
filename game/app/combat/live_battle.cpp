@@ -23,16 +23,9 @@
 #include "core/combat/combat_attack_actions.h"
 #include "core/combat/combat_skill_execution.h"
 #include "core/combat/system_owner.h"
-#include "core/combat/combat_actor_registry.h"
-#include "core/combat/combat_monster_model.h"
-#ifdef PAL4_OHOS
-#include "core/combat/ohos_auto_battle.h"
-#include "core/saves/native_dialog_settings_snapshot.h"
-#endif
 #include <stdexcept>
 #include <algorithm>
 #include <utility>
-#include <variant>
 
 namespace pal4::sdl_game {
 struct ChapterCombatLiveBattle::Impl {
@@ -49,9 +42,6 @@ struct ChapterCombatLiveBattle::Impl {
     explicit Impl(ChapterCombatLiveBattleInputs value)
         :in(std::move(value)),retirement(in.start,in.actors,in.actor_effects),
          death(in.start,in.actors.Skills(),retirement,in.settings){
-#ifdef PAL4_OHOS
-        pal4::portable::OhosAutoBattle() = pal4::portable::OhosAutoBattleState{};
-#endif
         if(!in.width || !in.height || !in.start.StageEntry() || !in.bindConsoleActivity || !in.unbindConsoleActivity || !in.resetConsoleAnimations)
             throw std::invalid_argument("Combat live battle requires staged actors, UI dimensions and console activity owner");
         try {
@@ -132,23 +122,7 @@ struct ChapterCombatLiveBattle::Impl {
         if(fled){fled->Close();fled.reset();}
     }
     void ReleaseConsoleActivity(){if(!console_bound)return;in.resetConsoleAnimations();in.unbindConsoleActivity(in.visuals.Activities());console_bound=false;}
-#ifdef PAL4_OHOS
-    void SetAutoBattleVitalsFrozen(bool frozen){
-        const auto* stage=in.start.StageEntry();
-        if(!stage)return;
-        for(const auto actor:stage->PlayerStage()){
-            if(frozen)in.start.Registry().Player(actor).FreezeVitalsForAutoBattle();
-            else in.start.Registry().Player(actor).UnfreezeVitalsForAutoBattle();
-        }
-    }
-#endif
-    void Close(){
-        if(closed)return;
-#ifdef PAL4_OHOS
-        if(pal4::portable::OhosAutoBattle().active)SetAutoBattleVitalsFrozen(false);
-#endif
-        CloseFlow();if(scale_bound){in.effects.UnbindScaleReceiver(this);scale_bound=false;}ReleaseConsoleActivity();if(battle)battle->Close();if(activities){in.renderer.UnbindActorActivities();activities=false;}battle.reset();closed=true;
-    }
+    void Close(){if(closed)return;CloseFlow();if(scale_bound){in.effects.UnbindScaleReceiver(this);scale_bound=false;}ReleaseConsoleActivity();if(battle)battle->Close();if(activities){in.renderer.UnbindActorActivities();activities=false;}battle.reset();closed=true;}
     ~Impl(){try{Close();}catch(...){std::terminate();}}
 };
 ChapterCombatLiveBattle::ChapterCombatLiveBattle(ChapterCombatLiveBattleInputs in):impl_(std::make_unique<Impl>(std::move(in))){}
@@ -163,64 +137,6 @@ bool ChapterCombatLiveBattle::OwnsPropertyRecord(std::uint32_t record)const{retu
 void ChapterCombatLiveBattle::SyncAttachments(){impl_->battle->SyncAttachments();}
 void ChapterCombatLiveBattle::AdvanceActors(float dt){
     auto& battle = *impl_;
-#ifdef PAL4_OHOS
-    // 鸿蒙端专用：复用系统设置「自动战斗 = 开」(GlobalData+0 == 1)，
-    // 不额外增加设置入口。进入战斗可操作阶段后先播放 2 秒原生自动战斗动画，
-    // 再派发 quick_end 清场并走原版胜利结算。
-    // BOSS 战（IS_BOSS > 0）保持手动，避免跳过剧情/必败战斗。
-    auto& auto_state = pal4::portable::OhosAutoBattle();
-    const auto phase = battle.in.system.Frame().phase;
-    if (!auto_state.active && battle.in.settings.State().Word(0u) == 1u &&
-        battle.quick_end && phase >= 2u && phase <= 5u) {
-        const auto* stage = battle.in.start.StageEntry();
-        bool has_boss = false;
-        if (stage) {
-            for (const auto monster : stage->Stage()) {
-                const auto* boss = battle.in.start.Registry()
-                    .Monster(monster).BaseProperties().Find("IS_BOSS");
-                if (boss && std::holds_alternative<std::uint32_t>(*boss) &&
-                    std::get<std::uint32_t>(*boss) > 0u) {
-                    has_boss = true;
-                    break;
-                }
-            }
-        }
-        if (!has_boss) {
-            auto_state = pal4::portable::OhosAutoBattleState{};
-            auto_state.active = true;
-            auto_state.rank_pending = true;
-            // 清场前记录怪物可偷取道具（CurrentStat 0=道具ID, 1=数量），
-            // 由 ChapterCombatBattleEnd 在韩菱纱在队时发放。
-            if (stage) {
-                for (const auto monster : stage->Stage()) {
-                    const auto& model = battle.in.start.Registry().Monster(monster);
-                    const auto item = model.CurrentStat(0u);
-                    const auto count = model.CurrentStat(1u);
-                    if (item > 0 && count > 0)
-                        auto_state.stealables.emplace_back(
-                            static_cast<std::uint32_t>(item), count);
-                }
-            }
-            // 冻结出战队员 HP/MP：原生出招/受击动画照常播放，但血量数值不走原版算法，
-            // 避免 2 秒动画期掉血/耗蓝累积到下一场战斗导致 GAME OVER。
-            battle.SetAutoBattleVitalsFrozen(true);
-            battle.in.log << "PAL4 OHOS auto battle animation started (2.0s, HP/MP frozen)\n";
-        }
-    }
-    // 2 秒原生战斗动画期间保持原版战斗更新（角色行动/特效/自动 AI 出招）不动；
-    // 满 2 秒后清场进入原生胜利结算。单帧最多计 0.25s，避免长卡顿跳过动画。
-    if (auto_state.active && !auto_state.victory_triggered &&
-        battle.quick_end && phase >= 2u && phase <= 5u) {
-        auto_state.anim_elapsed += std::min(dt, 0.25f);
-        if (auto_state.anim_elapsed >= 2.0f) {
-            auto_state.victory_triggered = true;
-            battle.SetAutoBattleVitalsFrozen(false);
-            battle.in.log << "PAL4 OHOS auto battle victory triggered after "
-                          << auto_state.anim_elapsed << "s\n";
-            battle.quick_end->DispatchEvent("quick_end", 0u);
-        }
-    }
-#endif
     const auto previous_monster_count = battle.in.start.Roster().Monsters().size();
     battle.flow->DrainSummons();
     if (battle.in.start.Roster().Monsters().size() != previous_monster_count) {

@@ -47,10 +47,6 @@ public:
     void SetDebugOneHitKill(bool enabled) noexcept;
     [[nodiscard]] bool DebugOneHitKill() const noexcept;
     void SetDebugHealthFloor(std::int32_t value);
-#ifdef PAL4_OHOS
-    void FreezeVitalsForAutoBattle();
-    void UnfreezeVitalsForAutoBattle();
-#endif
     [[nodiscard]] std::uint32_t CurrentPropertyWord(std::uint32_t index) const;
     void SetCurrentPropertyWord(std::uint32_t index,std::uint32_t bits);
     void SetParameterRaw(std::uint32_t index,std::uint32_t bits);

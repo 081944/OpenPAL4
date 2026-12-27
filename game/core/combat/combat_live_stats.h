@@ -36,21 +36,7 @@ public:
     void CopyBase(const PlayerPropertyState& base) {
         properties_=base;
         if(test_health_lock_)WriteHealthRaw(properties_.words[58]);
-#ifdef PAL4_OHOS
-        if(freeze_vitals_){
-            properties_.words[58]=std::bit_cast<std::uint32_t>(frozen_health_);
-            properties_.words[60]=std::bit_cast<std::uint32_t>(frozen_mana_);
-        }
-#endif
     }
-#ifdef PAL4_OHOS
-    // OHOS auto-battle only: keep the player's HP/MP at their encounter snapshot
-    // while the native battle animation plays, so damage and MP costs are not
-    // applied and repeated auto battles cannot wear the party down to GAME OVER.
-    void FreezeVitals();
-    void UnfreezeVitals();
-    [[nodiscard]] bool VitalsFrozen() const noexcept { return freeze_vitals_; }
-#endif
     void WriteHealthRaw(std::uint32_t value) { WriteCurrentRaw(7u,value); }
     void LockCurrentHealthForTest(std::int32_t value);
     void WriteCurrentRaw(std::uint32_t index,std::uint32_t value);
@@ -79,9 +65,5 @@ private:
     PlayerPropertyState properties_;
     ICombatLiveStatEvents& events_;
     std::int32_t health_state_{},test_health_lock_{},debug_health_floor_{};
-#ifdef PAL4_OHOS
-    bool freeze_vitals_{};
-    std::int32_t frozen_health_{},frozen_mana_{};
-#endif
 };
 }

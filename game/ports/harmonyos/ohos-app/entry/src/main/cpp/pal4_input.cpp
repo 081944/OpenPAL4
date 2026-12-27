@@ -26,18 +26,13 @@
 #define LOG_TAG "PAL4/Input"
 
 namespace {
-// [PAL4_OHOS] 诊断日志已停用（排查完成，日常运行不再输出 hilog 与沙盒日志文件）。
-// 需要重新排查时，取消下方 LogInfo / LogEvent 函数体中的注释即可恢复，无需改动调用方。
 void LogInfo(const char* fmt, ...) {
-    (void)fmt;
-    /*
     char buffer[512];
     va_list args;
     va_start(args, fmt);
     vsnprintf(buffer, sizeof(buffer), fmt, args);
     va_end(args);
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "%{public}s", buffer);
-    */
 }
 
 // [PAL4_OHOS 诊断] 沙盒输入日志：与 hilog 并行记录带毫秒时间戳的输入事件，
@@ -48,8 +43,6 @@ std::string g_logPath;
 constexpr std::uint64_t kMaxInputLogBytes = 4 * 1024 * 1024;
 
 void LogEvent(const char* fmt, ...) {
-    (void)fmt;
-    /*
     char body[512];
     va_list args;
     va_start(args, fmt);
@@ -75,7 +68,6 @@ void LogEvent(const char* fmt, ...) {
         fprintf(fp, "%s %s\n", stamp, body);
         fclose(fp);
     }
-    */
 }
 
 // libSDL3.so is loaded by the OHOS XComponent backend, possibly with RTLD_LOCAL.
