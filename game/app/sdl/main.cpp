@@ -167,11 +167,21 @@
 #if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_DESKTOP_PANEL)
 #define PAL4_GAME_PANEL 1
 #include "core/session/android_party_debug.h"
+#endif
+#if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
 #include "story_auto_advance.h"
 namespace pal4::sdl_game {
-pal4::portable::PartyDebugActions TakePartyDebugActions() noexcept;
 bool StoryAutoAdvanceEnabled() noexcept;
 bool StoryAutoSpeedEnabled() noexcept;
+#ifdef PAL4_OHOS
+unsigned HarmonyGameSpeed() noexcept;
+bool HarmonyStoryFastForward() noexcept;
+#endif
+}
+#endif
+#if defined(__ANDROID__) || defined(__APPLE__)
+namespace pal4::sdl_game {
+pal4::portable::PartyDebugActions TakePartyDebugActions() noexcept;
 bool TakeReturnToTitleRequest() noexcept;
 }
 #endif
@@ -332,6 +342,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
         std::unique_ptr<ChapterSdlGlobalState> global;
         h.directory=o.logs.string();h.game_data=o.data.string();fs::create_directories(o.logs);
         h.trace.open(o.logs/"runtime.log",std::ios::trunc);
+        // [PAL4_OHOS 路线] 把 VkPipelineCache 落盘路径注入鸿蒙宿主，
+        // 首次编译出的 GPU 管线机器码跨启动复用，避免每次冷启动重编着色器。
+#ifdef PAL4_OHOS
+        setenv("PAL4_PIPELINE_CACHE",(o.logs/"pipeline_cache.bin").string().c_str(),1);
+#endif
+        // [PAL4_OHOS 路线] 结算页进度条诊断日志（仅用于鸿蒙端真机排查）。
+#ifdef PAL4_OHOS
+        pal4::rmlui::SetControlPageTracePath((o.logs/"ending_bar_trace.log").string());
+#endif
         h.sound_archive=OpenOriginalSoundArchive(o.data);
         if(h.sound_archive)h.trace<<"sound_source=PALSound.cpk"<<std::endl;
         const auto vertexShader=host.ShaderPath("atomic_basic.vert.spv");
@@ -340,7 +359,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
         if(!o.material_study.empty() && !o.material_export)fragmentShader=host.ShaderPath("material_study.frag.spv");
 #endif
         const auto uiAssets=o.rmlui_data.string();auto uiReader=MakeRmlPlayerUiReader(h,o.save_root);
-        const auto renderPreferences=pal4::vulkan::LoadRenderPreferences(o.save_root);
+        auto renderPreferences=pal4::vulkan::LoadRenderPreferences(o.save_root);
+#ifdef PAL4_OHOS
+        // The HarmonyOS host always caps presentation at 30 FPS for thermal
+        // stability. Normalize the unset preference so settings UI and the
+        // actual cap agree instead of showing "unlimited" while running at 30.
+        if(renderPreferences.frameRateLimit==0){
+            renderPreferences.frameRateLimit=30;
+            pal4::vulkan::SaveRenderPreferences(o.save_root,renderPreferences);
+        }
+#endif
         vulkanPlatform=std::make_unique<pal4::vulkan::SdlPlayerPlatform>(window,vertexShader,
             fragmentShader,uiAssets,(o.logs/"rmlui-game.log").string(),uiReader,renderPreferences);
         h.trace<<"display fps_limit="<<renderPreferences.frameRateLimit
@@ -473,7 +501,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             unsigned testJumpPhase{},testJumpHoldFrames{};std::ofstream testJumpTrace;
             bool jumpSpaceHeld{};
             bool gamepadJumpHeld{};
-#ifdef PAL4_GAME_PANEL
+#if defined(PAL4_GAME_PANEL) || defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
             pal4::sdl_game::StoryAutoAdvance storyAutoAdvance;
             bool previousStoryPanelSpeed=false;
             std::uint64_t nextStorySpeedConfirm=0;
@@ -865,6 +893,26 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             const auto saveBackground=[&]{
                 if(started && h.recovery)backgroundSaved=h.recovery->Save(h,o.save_root);
             };
+            // [PAL4_OHOS 路线] 标题界面着色器/管线预热状态与播片跳过排队。
+#ifdef PAL4_OHOS
+            bool shaderWarmupDone=false;
+            unsigned shaderWarmupSteps=0;
+            // [PAL4_OHOS 路线] 全量预热版本标记：即使沙盒已有资源、未重新导入，
+            // 覆盖安装到新版本后旧标记不匹配，启动也会自动补做一次全量管线预编译，
+            // 完成后写入新标记并落盘持久化 VkPipelineCache；后续启动才直接复用缓存。
+            constexpr const char* kFullWarmupTag="pal4-full-warmup-v2";
+            const auto fullWarmupDone=[&]{
+                std::ifstream flag(o.logs/"full_warmup.done");
+                std::string tag;
+                if(!std::getline(flag,tag))return false;
+                while(!tag.empty() && (tag.back()=='\r' || tag.back()=='\n'))tag.pop_back();
+                return tag==kFullWarmupTag;
+            };
+            bool fullWarmupActive=fs::exists(o.logs/"full_warmup.request") ||
+                                  !fullWarmupDone();
+            unsigned fullWarmupTotal=0;
+            bool movieSkipQueued=false;
+#endif
             bool previous_up=false,previous_down=false,previous_left=false,previous_right=false;
             std::array<bool,4> previousSystemDirections{};
             int previous_direction{},menuHeldVertical{},menuHeldHorizontal{};
@@ -1066,7 +1114,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             if(profile::recorder.enabled.load(std::memory_order_relaxed))
                 pal4::vulkan::SetVulkanAtomicProfiling(vulkanPlatform->Backend(),true);
 #else
+#ifdef PAL4_OHOS
+            // [PAL4_OHOS 路线] 按需诊断开关：logs/profile.enable 存在时开启逐帧 CPU 剖析，
+            // 结果写入 runtime.log 的 "frame profile ms=" 行；默认关闭，不影响正式性能。
+            const bool ohosProfile=fs::exists(o.logs/"profile.enable");
+            profile::recorder.enabled=ohosProfile;
+            if(ohosProfile)pal4::vulkan::SetVulkanAtomicProfiling(vulkanPlatform->Backend(),true);
+#else
             profile::recorder.enabled=o.profile_frames;
+#endif
 #ifdef __ANDROID__
             if(o.profile_frames)pal4::vulkan::SetVulkanAtomicProfiling(vulkanPlatform->Backend(),true);
 #endif
@@ -1108,6 +1164,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         state.platform=FeedbackPlatform::linux_desktop;
 #elif defined(__SWITCH__)
                         state.platform=FeedbackPlatform::switch_console;
+                        // [PAL4_OHOS 路线] 问题反馈快照的 platform 字段取 harmonyos。
+#elif defined(PAL4_OHOS)
+                        state.platform=FeedbackPlatform::harmonyos;
 #endif
 #ifdef PAL4_FEEDBACK_VERSION
                         state.version=PAL4_FEEDBACK_VERSION;
@@ -1188,6 +1247,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         if(applePanel)applePanel->Draw(size.x,size.y,window,feedback->IsOpen(),started);
 #endif
                     });
+                    // [PAL4_OHOS 路线] 把反馈面板开关状态同步给 ArkTS 输入桥。
+#ifdef PAL4_OHOS
+                    pal4::sdl_game::NotifyHarmonyFeedbackState(feedback->IsOpen());
+#endif
                 }catch(const std::exception& error){h.trace<<"feedback frame unavailable: "<<error.what()<<std::endl;}
             });
 #endif
@@ -1826,6 +1889,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 float cameraMouseX{},cameraMouseY{};
                 int cameraWheelSteps{};
 #endif
+                // [PAL4_OHOS 路线] 自由视角圆盘连续模拟量，替代右摇杆。
+#ifdef PAL4_OHOS
+                float ohosCameraStickX{},ohosCameraStickY{};
+#endif
                 bool testStoryTargetReady{},testLocalFloatReady{};
                 bool testCombatBaselineCapture=false;
                 if(o.test_stop_on_combat && started && rmlCombatFactory && h.application_states &&
@@ -2337,6 +2404,19 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     }
                     if(!rmlHelpState->OpenFromHud())throw std::logic_error("Help state could not open from scene HUD");
                 };
+#ifdef PAL4_OHOS
+                // [PAL4_OHOS 路线] 优先消费 ArkTS 播片跳过按钮的原生原子请求，
+                // 不依赖 SDL 事件队列与 sdl2-compat 转换；冷启动主线程阻塞恢复后
+                // 首帧即可完成跳过。
+                if(pal4::sdl_game::ConsumeHarmonyMovieSkip()){
+                    if(media && media->PlayingMovie()){
+                        if(!media->SkipMovie("ohos_skip_button"))movieSkipQueued=true;
+                    }
+                }
+#endif
+                const auto statusVisible=[&]{return h.status_windows &&
+                    (h.status_windows->Visible(1) || h.status_windows->Visible(2));};
+                bool statusModalInput=statusVisible();
                 SDL_Event event;
 #ifdef __SWITCH__
                 taps.poll();
@@ -2457,7 +2537,13 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     // the movie's own script wait and consume this Escape edge.
                     if(media && media->PlayingMovie() && event.type==SDL_KEYDOWN &&
                        !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE){
+#ifdef PAL4_OHOS
+                        // [PAL4_OHOS 路线] 首启冷编译/冷 I/O 期间，播片脚本等待可能尚未就绪；
+                        // 此时先排队而不抛异常中断游戏，待命令就绪后立即补跳。
+                        if(!media->SkipMovie("escape"))movieSkipQueued=true;
+#else
                         if(!media->SkipMovie("escape"))throw std::logic_error("active movie could not be skipped");
+#endif
                         continue;
                     }
 
@@ -2531,6 +2617,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         cameraMouseHeld=false;
                         cameraMouseX=cameraMouseY=0.f;
                         cameraWheelSteps=0;
+                        // [PAL4_OHOS 路线] 进入对话/菜单时归零视角圆盘，避免残留输入。
+#ifdef PAL4_OHOS
+                        ohosCameraStickX=ohosCameraStickY=0.f;
+#endif
                     }else if(rightMouseReleased){
                         cameraMouseHeld=false;
                     }else if(event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_RIGHT){
@@ -2546,16 +2636,32 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         const auto detents=std::clamp(event.wheel.y,-4,4);
                         const auto steps=event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?detents:-detents;
                         cameraWheelSteps=std::clamp(cameraWheelSteps+steps,-4,4);
+#ifdef PAL4_OHOS
+                    }else if(event.type==SDL_USEREVENT && event.user.code==1){
+                        // Continuous free-look stick injected by libpal4input.so.
+                        ohosCameraStickX=static_cast<float>(reinterpret_cast<std::intptr_t>(event.user.data1))/1000.f;
+                        ohosCameraStickY=static_cast<float>(reinterpret_cast<std::intptr_t>(event.user.data2))/1000.f;
+                    }else if(event.type==SDL_USEREVENT && event.user.code==2){
+                        // Right-button drag deltas injected by libpal4input.so. sdl2-compat
+                        // drops SDL_BUTTON_RMASK from SDL_MOUSEMOTION.state, so the delta is
+                        // forwarded directly through the same user-event channel as the stick.
+                        cameraMouseX+=float(reinterpret_cast<std::intptr_t>(event.user.data1));
+                        cameraMouseY+=float(reinterpret_cast<std::intptr_t>(event.user.data2));
+#endif
                     }
+#ifndef PAL4_OHOS
+                    // [PAL4_OHOS 路线] 鸿蒙端 F10 由 ArkTS 吞键并切换「对话加速」，
+                    // 游戏加速档位则在齿轮页设置，不再通过 SDL 事件翻转全局 10×。
                     if(event.type==SDL_KEYDOWN && event.key.keysym.sym==SDLK_F10 &&
-                        (event.key.keysym.mod&KMOD_CTRL) &&
-                        !(event.key.keysym.mod&(KMOD_SHIFT|KMOD_ALT|KMOD_GUI))){
+                       (event.key.keysym.mod&KMOD_CTRL) &&
+                       !(event.key.keysym.mod&(KMOD_SHIFT|KMOD_ALT|KMOD_GUI))){
                         if(!event.key.repeat){
                             tenfoldSpeed=!tenfoldSpeed;
                             h.trace<<"game speed="<<(tenfoldSpeed?10:1)<<std::endl;
                         }
                         continue;
                     }
+#endif
 #endif
                     if(event.type==SDL_KEYDOWN && event.key.keysym.sym==SDLK_SPACE && !event.key.repeat)jumpSpaceHeld=true;
                     if(event.type==SDL_KEYUP && event.key.keysym.sym==SDLK_SPACE)jumpSpaceHeld=false;
@@ -3221,6 +3327,41 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 const bool help_input=rmlHelpState && rmlHelpState->Active();
                 const bool foundry_input=shopFoundry && shopFoundry->Active();
                 const bool trade_input=rmlStore.Active() || foundry_input || rmlQuest.Active() || rmlInn.Active() || rmlCommon.Active();
+#ifdef PAL4_OHOS
+                // Pack all virtual-control visibility bits into one notification
+                // so ArkTS updates them atomically (multiple independent listeners
+                // could interleave and make the pads flicker during dialogue).
+                const bool dialogVisible=h.dialog && h.dialog->Visible();
+                const bool moviePlaying=media && media->PlayingMovie();
+                // A long story sequence is split into many pages; the script
+                // briefly hides the dialog between pages while still holding
+                // control of the player. Keep the story session active until
+                // the controller hands input back, so the virtual pads never
+                // flash back in between consecutive dialogue pages.
+                static bool ohosStorySession=false;
+                if(dialogVisible || moviePlaying) ohosStorySession=true;
+                else if(ohosStorySession && h.controller.State().enabled) ohosStorySession=false;
+                const bool storyUi=ohosStorySession || dialogVisible || moviePlaying;
+                const bool touchMenuOpen = !started || static_cast<bool>(menu) ||
+                    system_input || combat_input || trade_input || save_point_input ||
+                    world_map_input || story_choice_input || choice_input || help_input ||
+                    jigsawModal.Visible() || statusModalInput || ui.TutorialVisible() ||
+                    ChapterTextWindowView(h).visible || storyUi;
+                // [PAL4_OHOS 路线] 对话加速与游戏加速采用独立原生原子状态：
+                // tenfoldSpeed 在鸿蒙端仅代表「对话加速」，不改变正常游戏速度；
+                // ohosGameSpeed 来自齿轮页 1（不加速）/2/4/8 档。
+                tenfoldSpeed=pal4::sdl_game::HarmonyStoryFastForward();
+                // [PAL4_OHOS 路线] 原生侧兜底互斥：对话加速开启时直接忽略游戏加速档位。
+                unsigned ohosGameSpeed=tenfoldSpeed?1u:pal4::sdl_game::HarmonyGameSpeed();
+                int uiStateMask=0;
+                if(touchMenuOpen) uiStateMask|=1;     // hide field pads / feedback button
+                if(moviePlaying) uiStateMask|=2;      // movie skip button only
+                if(combat_input && !ui.TutorialVisible()) uiStateMask|=4; // combat pad
+                if(storyUi && !moviePlaying) uiStateMask|=8; // dialogue: only story toggles
+                if(tenfoldSpeed) uiStateMask|=16;     // 对话加速激活
+                if(ohosGameSpeed>1) uiStateMask|=32;  // 游戏加速档位激活
+                pal4::sdl_game::NotifyHarmonyUiState(uiStateMask);
+#endif
 #if defined(__ANDROID__) || defined(__APPLE__)
                 // Keep the sensor off outside a live target picker. Manual input
                 // wins this frame, including a touch that already changed pages.
@@ -3365,6 +3506,12 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     nextStorySpeedConfirm=0;
                     previousStoryPanelSpeed=storyPanelSpeed;
                 }
+#endif
+#ifdef PAL4_OHOS
+                // HarmonyOS has no touch story-speed panel: 10x speed is toggled
+                // by single F10 (physical or virtual) and auto-advance by ArkTS.
+                const bool storySpeedVisible=storySpeedAvailable();
+                constexpr bool storyPanelSpeed=false;
 #endif
                 const bool freeSceneInput=started && h.arena && h.controller.Initialized() &&
                     h.controller.State().enabled && !system_input && !help_input && !combat_input && !save_point_input &&
@@ -3898,6 +4045,13 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     constexpr float degreesPerPixel=.25f;
                     h.camera_yaw_input-=cameraMouseX*degreesPerPixel;
                     h.camera_pitch_input+=cameraMouseY*degreesPerPixel;
+#ifdef PAL4_OHOS
+                    if(ohosCameraStickX!=0.f || ohosCameraStickY!=0.f){
+                        constexpr float degreesPerSecond=100.f;
+                        h.camera_yaw_input-=ohosCameraStickX*degreesPerSecond*dt;
+                        h.camera_pitch_input+=ohosCameraStickY*degreesPerSecond*dt;
+                    }
+#endif
                 }else{
                     cameraMouseHeld=false;
                 }
@@ -3997,12 +4151,18 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     if(confirm)menu->ActivateSelection();
                     if(back){
                         if(menu->LoadWindowVisible())menu->CloseLoadWindow();
+#ifdef PAL4_OHOS
+                        // HarmonyOS: ESC/BACK must never terminate the game,
+                        // even while held on the title menu. The native window
+                        // filter keeps ESC from minimising the window instead.
+#else
                         else {
 #ifdef __APPLE__
                             if(running)host.OnTitleExit();
 #endif
                             running=false;
                         }
+#endif
                     }
                         if(const auto action=menu->TakeAction())try{
                             if(*action==MainMenuAction::new_game){menu_audio.reset();menu.reset();
@@ -4130,10 +4290,31 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         }
                     }
                 }else if(started){
+#ifdef PAL4_OHOS
+                    // HarmonyOS ESC rule: cancel first (feedback / movie / System /
+                    // settings / modal branches consume ESC earlier), otherwise open
+                    // the System menu through the same HUD entry point. key_b is set
+                    // only on a non-repeat SDL_KEYDOWN edge, so holding ESC cannot
+                    // toggle the menu repeatedly or close the game.
+                    if(back && !system_input && !combat_input && !trade_input &&
+                       !save_point_input && !world_map_input && !story_choice_input &&
+                       !choice_input && !help_input && !jigsawModal.Visible() &&
+                       !ui.TutorialVisible() && !ChapterTextWindowView(h).visible &&
+                       !(h.dialog && h.dialog->Visible()) &&
+                       !(media && media->PlayingMovie()) &&
+                       ui.HudSystemButtonInteractive() && rmlSystem &&
+                       rmlSystem->OpenFromHud()){
+                        h.trace<<"ESC opened System menu"<<std::endl;
+                    }
+#endif
 #if PAL4_SDL_DESKTOP_INPUT
                     // One normal dialogue confirmation per presented frame. Keep
                     // explicit modal choices and tutorials under player control.
                     const bool autoStoryConfirm=tenfoldSpeed && !o.test_story_speed_10x &&
+#ifdef PAL4_OHOS
+                        // [PAL4_OHOS 路线] 对话加速严格限定线性剧情脚本，正常探索/战斗/菜单不自动翻页。
+                        storySpeedAvailable() &&
+#endif
                         !confirm && !back && !combat_input && !system_input &&
                         !choice_input && !story_choice_input && !world_map_input && !save_point_input &&
                         !ui.TutorialVisible() && !ChapterTextWindowView(h).visible &&
@@ -4146,13 +4327,17 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     // Use the same normal confirm path once per presented frame.
                     if(!autoStoryConfirm && gamepadStorySpeed && !confirm && !back && h.dialog && h.dialog->View().visible)
                         ui.Confirm();
-#ifdef PAL4_GAME_PANEL
+#if defined(PAL4_GAME_PANEL) || defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
                     else if(storyPanelSpeed && !confirm && !back && now>=nextStorySpeedConfirm &&
                             storySpeedAvailable() && h.dialog && h.dialog->View().visible){
                         ui.Confirm();
                         nextStorySpeedConfirm=now+100;
                     }
                     if(pal4::sdl_game::StoryAutoAdvanceEnabled() && !storyPanelSpeed &&
+#ifdef PAL4_OHOS
+                       // [PAL4_OHOS 路线] 10 倍速期间不与自动对话同时推进，避免跳过整段剧情。
+                       !tenfoldSpeed &&
+#endif
                        !gamepadStorySpeed && !confirm && !back && !combat_input && !system_input &&
                        !choice_input && !story_choice_input && !world_map_input && !save_point_input &&
                        storySpeedVisible && h.dialog && h.dialog->Visible() && storySpeedAvailable()){
@@ -4167,10 +4352,31 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                             <<(!ui.TutorialVisible()?"true":"false")<<"}\n";combat_test_log.flush();}
                     }
                     if(ChapterTextWindowView(h).visible){if(up)ui.ScrollTutorial(-120*dt);if(down)ui.ScrollTutorial(120*dt);if(back && (!combat_input || ui.TutorialVisible()))ui.Confirm();}
-                    if((skip || back || confirm || o.skip) && media->PlayingMovie())
+#ifdef PAL4_OHOS
+                    // [PAL4_OHOS 路线] 补执行冷启动时排队的 ESC 跳过请求。
+                    if(movieSkipQueued && media && media->PlayingMovie()){
+                        if(media->SkipMovie("queued_escape"))movieSkipQueued=false;
+                    }else movieSkipQueued=false;
+#endif
+                    if((skip || back || confirm || o.skip) && media->PlayingMovie()){
                         media->SkipMovie(o.skip?"explicit_test_option":"user_input");
+#ifdef PAL4_OHOS
+                        movieSkipQueued=false;
+#endif
+                    }
                 }
-                presenter.Bind();
+                {profile::Scope timing("frame.bind");presenter.Bind();}
+#ifdef PAL4_OHOS
+                // Spread the first System-menu open cost over four field frames
+                // instead of charging ~139 ms of PNG decode/RML layout to a tap.
+                if(rmlSystemViews && started && h.application_states &&
+                   h.application_states->CurrentStateId()==1u && h.scene_ui.hud_visible &&
+                   !(rmlSystem && rmlSystem->Active()) && !(h.dialog && h.dialog->Visible()) &&
+                   !(media && media->PlayingMovie()) && !ui.TutorialVisible()){
+                    profile::Scope timing("frame.system_warmup");
+                    rmlSystemViews->WarmupStep();
+                }
+#endif
 #if defined(__ANDROID__) || defined(PAL4_IOS)
                 if(touchView){
                     configureTouch();
@@ -4180,6 +4386,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 if(started){
                     if(h.scene_cg)h.scene_cg->SetFrameElapsed(dt);
 #if PAL4_SDL_DESKTOP_INPUT
+#ifdef PAL4_OHOS
+                    // [PAL4_OHOS 路线] 对话加速与齿轮页游戏加速严格互斥，只取单一倍率、不叠加：
+                    // 对话加速开启时仅在剧情脚本内以 10× 推进并自动翻页，忽略齿轮档位；
+                    // 否则按齿轮 1（不加速）/2/4/8 档推进正常游戏与播片。
+                    const bool storyFastActive=tenfoldSpeed && storySpeedAvailable();
+                    const unsigned stepSpeed=storyFastActive?10u:ohosGameSpeed;
+                    const bool fastForward=stepSpeed>1u;
+                    media->SetMovieSpeed(storyFastActive?1.0:static_cast<double>(ohosGameSpeed));
+#else
                     const bool diagnosticBattle=o.test_story_speed_10x && !o.test_combat_speed_10x && h.application_states &&
                         h.application_states->CurrentStateId()==3u;
                     // Keep live field timers at normal speed between waypoint requests as well.
@@ -4194,6 +4409,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     const bool fastForward=keyboardSpeed || gamepadStorySpeed;
 #endif
                     media->SetMovieSpeed(keyboardSpeed?10.0:1.0);
+#endif
 #elif defined(__ANDROID__) || defined(PAL4_IOS)
                     // Confirm can release control before the first simulation step.
                     const auto stillFastForwarding=[&]{
@@ -4204,7 +4420,11 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #else
                     const bool fastForward=gamepadStorySpeed;
 #endif
+#ifdef PAL4_OHOS
+                    auto stepPlan=pal4::sdl_game::PlanFrameSteps(frameElapsed,fixedTestStep,stepSpeed);
+#else
                     auto stepPlan=pal4::sdl_game::PlanFrameSteps(frameElapsed,fixedTestStep,fastForward);
+#endif
                     const auto initialState=h.application_states?h.application_states->CurrentStateId():0u;
                     // Modal/UI owners process a physical frame only once; their
                     // existing timing and input behavior must not be replayed.
@@ -4219,7 +4439,11 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     unsigned completedSteps{};
                     // Keep the normal collision step and stop at render/state boundaries.
                     for(unsigned step=0;step<simulationSteps;++step){
-#if PAL4_SDL_DESKTOP_INPUT
+#ifdef PAL4_OHOS
+                        // [PAL4_OHOS 路线] 对话加速一旦离开线性剧情脚本立即降回单步，
+                        // 即使齿轮页设置了游戏加速，也不改变此处对剧情脚本的退出判定。
+                        if(step && storyFastActive && !storySpeedAvailable()) break;
+#elif PAL4_SDL_DESKTOP_INPUT || defined(PAL4_DESKTOP_MACOS)
                         if(step && fastForward && !keyboardSpeed && !storySpeedAvailable()) break;
 #endif
 #if defined(__ANDROID__) || defined(PAL4_IOS)
@@ -4305,8 +4529,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         if(o.test_seconds>0 && now-begin>=o.test_seconds*1000)running=false;
                         SDL_Delay(1);continue;
                     }
-                    rmlStore.Sync();
-                    rmlQuest.Sync();
+                    {profile::Scope timing("frame.rml_sync");rmlStore.Sync();rmlQuest.Sync();}
                     testStoryTargetReady=o.test_stop_story>=0 && (!(story_test || departure_test) || story_finished) &&
                         (o.test_activate_object.empty() || (testSceneInteractionSent && (!testMachine || testSceneInteractionDone))) &&
                         (o.test_save_point_slot<0 || testSavePointDone) &&
@@ -4339,9 +4562,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         trapCaptureFrame=testSceneTrap->TakeCapture();
                     }
 #endif
-                    presenter.Bind();
-                    jigsawModal.Sync();
-                    puzzleModal.SyncClosed();
+                    {profile::Scope timing("frame.bind_draw");presenter.Bind();}
+                    {profile::Scope timing("frame.modal_sync");jigsawModal.Sync();puzzleModal.SyncClosed();}
                     if(systemBackground && (!rmlSystem || !rmlSystem->Active()) &&
                        (rmlStore.Page()!=StorePage::trade || (shopFoundry && shopFoundry->Active())))
                         systemBackground->CloseEquipmentPreview();
@@ -4786,6 +5008,61 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     }
                 }
                 if(started && h.recovery)h.recovery->Observe(h);
+#ifdef PAL4_OHOS
+                // [PAL4_OHOS 路线] 首次导入资源后的全量着色器/管线预编译：
+                // 与其他预热相同放在帧末尾（本帧绘制完成后、Present 之前），
+                // 提前编译主/离屏/阴影全部通道变体并落盘持久化缓存。
+                // 放在帧刚开始时华为 GPU 驱动会以 VK_ERROR_OUT_OF_HOST_MEMORY
+                // 拒绝创建管线，因此必须复用此处已验证的帧内时机。
+                if(fullWarmupActive &&
+                   pal4::vulkan::IsFrameActive(vulkanPlatform->Backend().device())){
+                    if(!fullWarmupTotal)
+                        fullWarmupTotal=std::max(1u,pal4::vulkan::VulkanBackendFullWarmupStep(
+                            vulkanPlatform->Backend(),0u));
+                    const unsigned pending=pal4::vulkan::VulkanBackendFullWarmupStep(
+                        vulkanPlatform->Backend(),2u);
+                    const unsigned done=pending?std::min(fullWarmupTotal-1,fullWarmupTotal-pending):fullWarmupTotal;
+                    {
+                        std::ofstream progress(o.logs/"shader_warmup.json",std::ios::trunc);
+                        if(progress)progress<<"{\"done\":"<<(pending?"false":"true")
+                                            <<",\"step\":"<<done<<",\"total\":"<<fullWarmupTotal
+                                            <<",\"phase\":\"full\"}\n";
+                    }
+                    if(!pending){
+                        vulkanPlatform->NativeHost().FlushPipelineCache();
+                        std::ofstream doneFlag(o.logs/"full_warmup.done",std::ios::trunc);
+                        if(doneFlag)doneFlag<<kFullWarmupTag;
+                        std::error_code removeError;
+                        fs::remove(o.logs/"full_warmup.request",removeError);
+                        shaderWarmupDone=true;
+                        fullWarmupActive=false;
+                    }else if((shaderWarmupSteps%4u)==0u){
+                        vulkanPlatform->NativeHost().FlushPipelineCache();
+                    }
+                    ++shaderWarmupSteps;
+                }else if(!shaderWarmupDone &&
+                   pal4::vulkan::IsFrameActive(vulkanPlatform->Backend().device())){
+                    // 分帧预热场景 GPU 管线变体：标题界面优先预热主 pass；
+                    // 进入实景后继续以低预算预热新出现的阴影/离屏 pass，直到全部完成，
+                    // 把首次加载下个场景时的同步编译开销摊到后续帧，并定期落盘缓存。
+                    const bool pending=pal4::vulkan::VulkanBackendWarmupStep(
+                        vulkanPlatform->Backend(),started?1u:2u);
+                    constexpr unsigned total=9u; // 1 次普通变体集 + 15 个皮肤变体分帧
+                    if(pending)++shaderWarmupSteps;
+                    const unsigned done=pending?std::min(total,shaderWarmupSteps):total;
+                    {
+                        std::ofstream progress(o.logs/"shader_warmup.json",std::ios::trunc);
+                        if(progress)progress<<"{\"done\":"<<(pending?"false":"true")
+                                            <<",\"step\":"<<done<<",\"total\":"<<total<<"}\n";
+                    }
+                    if(!pending){
+                        shaderWarmupDone=true;
+                        vulkanPlatform->NativeHost().FlushPipelineCache();
+                    }else if((shaderWarmupSteps%4u)==0u){
+                        vulkanPlatform->NativeHost().FlushPipelineCache();
+                    }
+                }
+#endif
                 {profile::Scope present("frame.present");presenter.Present();}
                 if(stopStoryAfterGameOver && !started){
                     story_log<<"{\"event\":\"game_over_logo_presented\"}\n";story_log.flush();
@@ -4878,7 +5155,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     if(profile::recorder.enabled.load(std::memory_order_relaxed)){
                         const auto& frame=profile::current;
                         const double cpuFrameMs=profile::Now()-frame.start_ms;
+                        const char* stage=pal4::portable::profile::recorder.in_progress_stage.load(std::memory_order_relaxed);
                         h.trace<<"frame profile ms="<<cpuFrameMs
+                               <<" stage="<<(stage?stage:"none")
                                <<" elapsed_ms="<<frameElapsed*1000<<" sim_ms="<<frame.simulation_seconds*1000
                                <<" steps="<<frame.simulation_frames<<" diagnostic_step="<<frame.debug_timing
                                <<" reduced_detail="<<h.settings.ReduceDistantDetail();
@@ -4887,14 +5166,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                             if(event.duration_ms>=.25)
                                 h.trace<<' '<<event.name.data()<<'='<<event.duration_ms;
                         }
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(PAL4_OHOS)
                         const auto raster=pal4::vulkan::VulkanAtomicMetrics(vulkanPlatform->Backend());
-                        const auto dff=pal4::vulkan::LastVulkanDffCullStats();
-                        const auto bsp=pal4::vulkan::LastVulkanBspCullStats();
                         h.trace<<" raster.draws="<<raster.drawCalls<<" raster.alloc="<<raster.bufferAllocations
                                <<" raster.bytes="<<raster.bufferPoolBytes<<" raster.tex="<<raster.textureUploads
-                               <<" raster.upload="<<raster.bufferMs<<" raster.record="<<raster.recordMs
-                               <<" dff="<<dff.culled<<'/'<<dff.tested<<" bsp="<<bsp.visibleDraws<<'/'<<bsp.totalDraws;
+                               <<" raster.upload="<<raster.bufferMs<<" raster.record="<<raster.recordMs;
+#ifdef __ANDROID__
+                        const auto dff=pal4::vulkan::LastVulkanDffCullStats();
+                        const auto bsp=pal4::vulkan::LastVulkanBspCullStats();
+                        h.trace<<" dff="<<dff.culled<<'/'<<dff.tested<<" bsp="<<bsp.visibleDraws<<'/'<<bsp.totalDraws;
+#endif
 #endif
 #ifdef __SWITCH__
                         const auto bsp=pal4::vulkan::LastVulkanBspCullStats();

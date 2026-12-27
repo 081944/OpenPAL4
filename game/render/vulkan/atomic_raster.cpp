@@ -2,6 +2,7 @@
 #include "scene_sampling.h"
 #include "../../core/base/low_memory.h"
 #include "atomic_raster.h"
+#include "vulkan_render_device.h"
 #include "atomic_pipeline_retry.h"
 #include "atomic_pipeline_variants.h"
 #include "skin_cpu_fallback.h"
@@ -12,7 +13,7 @@
 #ifdef PAL4_VULKAN_MATERIAL_STUDY
 #include "material_study.h"
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 #include "static_buffer_pages.h"
 #include "static_trim_schedule.h"
 #include "core/base/frame_profile.h"
@@ -124,7 +125,10 @@ struct AtomicRaster::Impl {
     struct PipelineSet {
         Variants ordinary,skin;
         unsigned readySkinMask{};
+        bool readyOrdinary{}; // [PAL4_OHOS 启用] 防止预热与首帧重复创建普通变体
         bool shadow{};
+        // [PAL4_OHOS 启用] 记录该 render pass 对应的采样数，供后续分帧预热任意 pass 使用。
+        VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
     };
     // Device owns its cached passes for our lifetime. Matching formats alone
     // don't cover the different external dependencies of queued offscreen work.
@@ -135,11 +139,15 @@ struct AtomicRaster::Impl {
     VkShaderModule vertexModule{},fragmentModule{},skinModule{};
     PFN_vkCreateGraphicsPipelines createPipelines;
     bool skinUnavailable{};
+    bool fullWarmupPlanned{}; // [PAL4_OHOS 启用] 全量预热通道表是否已建立
     std::vector<AtomicVertex> cpuSkin;
+    void EnsureFullWarmupPlan();
+    unsigned WarmupRemaining() const noexcept;
+    unsigned WarmupCompile(unsigned budget);
     void BuildPipelines(PipelineSet& p,VkRenderPass pass,VkSampleCountFlagBits samples,unsigned skinMask);
     bool PrepareSkin(const AtomicMesh& mesh);
     VkDescriptorSetLayout textureLayout{},paletteLayout{};
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     VkDescriptorPool persistentDescriptorPool{};
     static constexpr std::uint32_t persistentLimit=4096;
     std::uint32_t persistentCount{};
@@ -150,21 +158,21 @@ struct AtomicRaster::Impl {
 #endif
     struct CachedState {std::uint64_t scope{};VkCommandBuffer command{};VkPipeline pipeline{};VkPipelineLayout layout{};VkRect2D viewport{},scissor{};VkDescriptorSet descriptors[2]{};std::array<std::byte,kAtomicPushConstantBytes> constants{};bool viewportSet{},scissorSet{},constantsSet{};};
     CachedState state;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     static constexpr VkDeviceSize staticBlockBytes=256,staticPageBytes=1024ull*1024ull;
     struct StaticPage {Buffer storage;StaticPageBlocks blocks;explicit StaticPage(std::size_t n):blocks(n){}};
     std::vector<std::unique_ptr<StaticPage>> staticPages;
     std::size_t staticPageLimit{};
 #endif
     struct StaticBuffers {std::weak_ptr<void> lease;Buffer vertices,indices;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         StaticPage* page{};std::size_t firstBlock{},blockCount{};
         std::uint64_t lastFrame{};
         bool prepared{};
 #endif
     };
     std::map<const void*,StaticBuffers> staticBuffers;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     std::size_t staticBufferEntryLimit{};
     static constexpr VkDeviceSize staticByteLimit=96ull*1024ull*1024ull;
     VkDeviceSize staticBytes{};std::uint64_t staticFrame{};bool staticPressure{};
@@ -216,7 +224,7 @@ struct AtomicRaster::Impl {
         std::optional<SkinOpaqueTiles> opaqueTiles;
         std::weak_ptr<const RasterTextureStamp> stamp;
         std::uint64_t lastFrame{};
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         VkDescriptorSet descriptor{};
 #endif
     };
@@ -258,7 +266,7 @@ struct AtomicRaster::Impl {
         :host(h),renderDevice(d),ui(u),particleInstances(particles),effect(e?std::optional(*e):std::nullopt),
          vertex(particles?std::vector<std::uint32_t>{}:Shader(v)),fragment(Shader(f)),createPipelines(create),
          frameResources(h.frameSlotCount()),activeFrame(&frameResources.at(h.frameSlot())) {
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         VkPhysicalDeviceProperties properties{};vkGetPhysicalDeviceProperties(host.physicalDevice(),&properties);
         staticBufferEntryLimit=8192;
         staticPageLimit=std::min<std::size_t>(96,properties.limits.maxMemoryAllocationCount/16);
@@ -281,11 +289,11 @@ struct AtomicRaster::Impl {
             if(frame.descriptorPool)vkDestroyDescriptorPool(host.device(),frame.descriptorPool,nullptr);
             for(auto& buffer:frame.buffers)DestroyBuffer(buffer);
         }
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         if(persistentDescriptorPool)vkDestroyDescriptorPool(host.device(),persistentDescriptorPool,nullptr);
 #endif
         for(auto& [key,value]:cachedTextures)DestroyTexture(value.texture);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         staticBuffers.clear();for(auto& page:staticPages)DestroyBuffer(page->storage);staticPages.clear();
 #else
         for(auto& entry:staticBuffers){DestroyBuffer(entry.second.vertices);DestroyBuffer(entry.second.indices);}staticBuffers.clear();
@@ -330,7 +338,7 @@ struct AtomicRaster::Impl {
         auto& slot=Recent(entry->first);
         if(slot==&*entry)slot=nullptr;
         cachedTextureBytes-=entry->second.texture.allocationBytes;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         if(entry->second.descriptor)spareSets[spareCount++]=entry->second.descriptor;
 #endif
         DestroyTexture(entry->second.texture);
@@ -425,7 +433,7 @@ struct AtomicRaster::Impl {
             if(hasCutout)*hasCutout=found->texture.hasCutout;
             found->lastFrame=textureFrame;
             if(profiling)++metrics.textureCacheHits;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             if(found->descriptor){if(profiling)++metrics.descriptorCacheHits;return found->descriptor;}
 #endif
             return BindTexture(found->texture);
@@ -446,7 +454,7 @@ struct AtomicRaster::Impl {
         try {
             CreateTexture(source,*texture,cacheable);
             if(hasCutout)*hasCutout=texture->hasCutout;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             VkDescriptorSet set{};
             if(cacheable){auto& entry=cachedTextures.at(key);set=BindPersistentTexture(*texture);entry.descriptor=set;}
             if(!set)set=BindTexture(*texture);
@@ -539,6 +547,12 @@ struct AtomicRaster::Impl {
         const bool prefersOptimalTiling=cacheable && !ui;
 #elif defined(__SWITCH__)
         const bool prefersOptimalTiling=ui || cacheable;
+#elif defined(PAL4_OHOS)
+        // [PAL4_OHOS 启用] 鸿蒙 Maleoon 驱动上，linear tiling 的每次纹理上传都要
+        // vkQueueWaitIdle 排空整条图形队列；出木屋后的室外场景环境层包含大量动态
+        // 贴图，会在 environment_queue 提交时每帧阻塞 1~2 秒。改用与 Android 相同
+        // 的 optimal tiling + fence 异步上传，避免队列排空。
+        constexpr bool prefersOptimalTiling=true;
 #else
         constexpr bool prefersOptimalTiling=false;
 #endif
@@ -594,7 +608,7 @@ struct AtomicRaster::Impl {
         sampler.addressModeV=ui?VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE:(source?addressing(source->getAddressV()):VK_SAMPLER_ADDRESS_MODE_REPEAT);
         sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;Check(vkCreateSampler(host.device(),&sampler,nullptr,&t.sampler),"create texture sampler");
     }
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     VkDescriptorSet BindPersistentTexture(const Texture& t) {
         VkDescriptorSet set{};
         if(spareCount){
@@ -719,7 +733,7 @@ struct AtomicRaster::Impl {
     std::optional<Buffer> UploadStatic(const void* data,VkDeviceSize bytes,VkBufferUsageFlags usage,VkDeviceSize budget=std::numeric_limits<VkDeviceSize>::max()){
         Buffer candidate{};VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};info.size=bytes;info.usage=usage;info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
         const auto create=vkCreateBuffer(host.device(),&info,nullptr,&candidate.buffer);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         if(create==VK_ERROR_OUT_OF_DEVICE_MEMORY || create==VK_ERROR_OUT_OF_HOST_MEMORY)return std::nullopt;
 #endif
         Check(create,"create static atomic buffer");
@@ -728,14 +742,14 @@ struct AtomicRaster::Impl {
             VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(host.physicalDevice(),&props);const auto index=HostVisibleMemoryType(props,req.memoryTypeBits);
             VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};allocation.allocationSize=req.size;allocation.memoryTypeIndex=index;
             const auto result=vkAllocateMemory(host.device(),&allocation,nullptr,&candidate.memory);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             if(result==VK_ERROR_OUT_OF_DEVICE_MEMORY || result==VK_ERROR_OUT_OF_HOST_MEMORY){DestroyBuffer(candidate);return std::nullopt;}
 #endif
             Check(result,"allocate static atomic buffer");Check(vkBindBufferMemory(host.device(),candidate.buffer,candidate.memory,0),"bind static atomic buffer");Check(vkMapMemory(host.device(),candidate.memory,0,VK_WHOLE_SIZE,0,&candidate.mapped),"map static atomic buffer");
             candidate.capacity=bytes;candidate.allocationBytes=req.size;candidate.coherent=(props.memoryTypes[index].propertyFlags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;if(data){std::memcpy(candidate.mapped,data,static_cast<std::size_t>(bytes));if(!candidate.coherent)FlushHostMemory(host.device(),candidate.memory);}return candidate;
         }catch(...){DestroyBuffer(candidate);throw;}
     }
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     StaticBuffers* CacheStatic(const AtomicMesh& mesh,const void* key,const std::weak_ptr<void>& lease,bool prepared){
         const auto vb=VkDeviceSize(mesh.vertices.size())*sizeof(AtomicVertex);
         const auto ib=VkDeviceSize(mesh.indices.size())*sizeof(std::uint32_t);
@@ -815,6 +829,99 @@ void AtomicRaster::PrepareShaders() {
     if(!s.renderDevice.resourceChangesAllowed())throw std::logic_error("Vulkan shader lease requires an idle device");
     s.PrepareModules();
 }
+// [PAL4_OHOS 启用] 首次资源导入后的全量预热通道表：主 pass、离屏 RGBA8/RGBA16F
+// 的 clear/load 通道，以及离屏阴影 specialization，全部按运行时一致的键预创建。
+void AtomicRaster::Impl::EnsureFullWarmupPlan() {
+    if(fullWarmupPlanned)return;
+    PrepareModules();
+    for(const auto& entry:PrimeWarmupRenderPasses(renderDevice)){
+        for(const bool shadow:{false,entry.shadowMask}){
+            if(shadow && !entry.shadowMask)continue;
+            const PipelineKey key{entry.pass,shadow};
+            auto [created,inserted]=pipelines.try_emplace(key,std::make_unique<PipelineSet>());
+            if(inserted){
+                created->second->shadow=shadow;
+                created->second->samples=entry.samples;
+            }
+        }
+    }
+    fullWarmupPlanned=true;
+}
+unsigned AtomicRaster::Impl::WarmupRemaining() const noexcept {
+    constexpr unsigned all=(1u<<(3u*Variants::count))-1u;
+    unsigned remaining=0;
+    for(const auto& [key,set]:pipelines){
+        if(!set->readyOrdinary)++remaining;
+        if(!ui && !effect && !particleInstances && !skinUnavailable)
+            remaining+=std::popcount(all&~set->readySkinMask);
+    }
+    return remaining;
+}
+unsigned AtomicRaster::Impl::WarmupCompile(unsigned budget) {
+    constexpr unsigned all=(1u<<(3u*Variants::count))-1u;
+    // 每帧至多建立一个通道的普通变体集（15 条管线），避免驱动一次性编译
+    // 过多管线返回 VK_ERROR_OUT_OF_HOST_MEMORY；剩余预算分摊皮肤变体。
+    unsigned ordinaryLeft=budget?1u:0u;
+    for(auto& [passKey,set]:pipelines){
+        if(!set->readyOrdinary && ordinaryLeft){
+            BuildPipelines(*set,passKey.first,set->samples,0);
+            set->readyOrdinary=true;
+            --budget;
+            --ordinaryLeft;
+        }
+    }
+    if(ui || effect || particleInstances || skinUnavailable)return WarmupRemaining();
+    if(!skinModule){
+        VkShaderModule module{};
+        const auto result=Module(skinCode,module);
+        if(SkinCompilerFailure(result)){
+            std::fprintf(stderr,"Vulkan: skin module rejected (%d); using CPU skinning\n",int(result));
+            skinUnavailable=true;
+            return WarmupRemaining();
+        }
+        Check(result,"create skin vertex module");
+        skinModule=module;
+    }
+    for(auto& [passKey,set]:pipelines){
+        unsigned missing=all&~set->readySkinMask;
+        while(missing && budget){
+            const unsigned bit=1u<<std::countr_zero(missing);
+            BuildPipelines(*set,passKey.first,set->samples,bit);
+            missing&=~bit;
+            --budget;
+        }
+    }
+    return WarmupRemaining();
+}
+// [PAL4_OHOS 启用] 鸿蒙端分帧管线预热：遍历当前已创建的全部 render pass
+// （主 pass、阴影/离屏 pass、恢复 pass 等），把每个 pass 的普通变体与皮肤
+// 变体按 budget 分摊到多帧编译。标题界面先预热主 pass，进入实景后继续在
+// 后台预热新出现的 pass，避免首次加载下个场景时一次性同步编译导致卡顿。
+// 返回 true 表示仍有未完成的变体。
+bool AtomicRaster::WarmupStep(unsigned budget) {
+    auto& s=*impl_;
+    if(!budget || !IsFrameActive(s.renderDevice))return false;
+    const auto pass=ActiveRenderPass(s.renderDevice);
+    const auto samples=ActiveSampleCount(s.renderDevice);
+    const Impl::PipelineKey key{pass,IsShadowMaskPass(s.renderDevice)};
+    if(!s.activeSet || s.pipelines.find(key)==s.pipelines.end()){
+        s.PrepareModules();
+        auto [created,inserted]=s.pipelines.try_emplace(key,std::make_unique<Impl::PipelineSet>());
+        if(!inserted)throw std::logic_error("duplicate Vulkan pipeline cache key");
+        created->second->shadow=key.second;
+        created->second->samples=samples;
+        s.activeSet=created->second.get();
+    }
+    return s.WarmupCompile(budget)!=0;
+}
+// [PAL4_OHOS 启用] 首次导入游戏资源后的全量预热：返回剩余未编译变体数。
+unsigned AtomicRaster::WarmupFullStep(unsigned budget) {
+    auto& s=*impl_;
+    if(!IsFrameActive(s.renderDevice))return 0;
+    s.EnsureFullWarmupPlan();
+    if(!budget)return s.WarmupRemaining();
+    return s.WarmupCompile(budget);
+}
 #ifdef __SWITCH__
 void AtomicRaster::BeginStaticPreparation(){
     auto& s=*impl_;
@@ -837,7 +944,7 @@ bool AtomicRaster::PrimeStaticMesh(const AtomicMesh& mesh,const void* key,const 
 void AtomicRaster::Begin() {
     auto& s=*impl_;s.metrics={};ProfileScope timer(s.profiling?&s.metrics.beginMs:nullptr);const auto pass=ActiveRenderPass(s.renderDevice);
     s.activeFrame=&s.frameResources.at(s.host.frameSlot());
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     // BeginFrame or BeginOffscreen already completed this slot's prior GPU use.
     s.TrimStatic();
 #else
@@ -860,7 +967,7 @@ void AtomicRaster::Begin() {
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets=8192;pool.poolSizeCount=2;pool.pPoolSizes=poolSizes;
     if(!frame.descriptorPool)Check(vkCreateDescriptorPool(s.host.device(),&pool,nullptr,&frame.descriptorPool),"create texture descriptor pool");
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     if(!s.persistentDescriptorPool && !s.persistentPoolUnavailable){
         pool.maxSets=Impl::persistentLimit;pool.poolSizeCount=1;pool.flags=0;
         VkDescriptorPool persistent{};
@@ -884,7 +991,8 @@ void AtomicRaster::Begin() {
     if(!inserted)throw std::logic_error("duplicate Vulkan pipeline cache key");
     auto& p=*created->second;
     p.shadow=key.second;
-    try {s.BuildPipelines(p,pass,samples,0);}
+    p.samples=samples; // [PAL4_OHOS 启用] 供后续分帧预热该 pass 的皮肤变体使用
+    try {s.BuildPipelines(p,pass,samples,0);p.readyOrdinary=true;}
     catch(...){s.DestroyPipelines(p);s.pipelines.erase(created);throw;}
     s.activeSet=&p;
 }
@@ -975,7 +1083,8 @@ void AtomicRaster::Impl::BuildPipelines(PipelineSet& p,VkRenderPass pass,VkSampl
     info.pColorBlendState=&blend;info.pDepthStencilState=&depth;info.pDynamicState=&dynamic;info.layout=s.layout;info.renderPass=pass;
     const auto createPipeline=[&](VkPipeline& output,const char* name){
         const auto attempt=CreateAtomicPipeline(info,[&](const VkGraphicsPipelineCreateInfo& request){
-            return s.createPipelines(s.host.device(),VK_NULL_HANDLE,1,&request,nullptr,&output);
+            // [PAL4_OHOS 启用] 复用宿主的持久化 VkPipelineCache（其他平台为 VK_NULL_HANDLE）。
+            return s.createPipelines(s.host.device(),s.host.pipelineCache(),1,&request,nullptr,&output);
         });
         if(attempt.result==VK_SUCCESS)return;
         const auto formats=ActiveAttachmentFormats(s.renderDevice);
@@ -987,6 +1096,8 @@ void AtomicRaster::Impl::BuildPipelines(PipelineSet& p,VkRenderPass pass,VkSampl
         const auto message=std::string(name)+": "+std::to_string(attempt.result)
             +(attempt.retried?" first=-13 retry=no-opt":"")+" kind="+kind
             +" shadow="+std::to_string(shadowMask)
+            +" set_shadow="+std::to_string(p.shadow)
+            +" rp="+std::to_string(reinterpret_cast<std::uintptr_t>(pass))
             +" offscreen="+std::to_string(SelectedRenderTarget(s.renderDevice)!=nullptr)
             +" formats="+std::to_string(formats[0])+","+std::to_string(formats[1])
             +" samples="+std::to_string(samples)+" loc3="+std::to_string(attributes[3].format)
@@ -1086,12 +1197,12 @@ void AtomicRaster::Record(const AtomicMesh& mesh,const std::array<float,16>& ini
             // A previous owner may still be referenced by this recording.
             transient();
         }else if(found!=s.staticBuffers.end()){
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             found->second.lastFrame=s.staticFrame;
 #endif
             vertices=found->second.vertices;indices=found->second.indices;
         }else{
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 #ifdef __SWITCH__
             // A new range may use the same mapped page as the other scene slot.
             s.host.WaitFrameSubmission();
@@ -1113,7 +1224,7 @@ void AtomicRaster::Record(const AtomicMesh& mesh,const std::array<float,16>& ini
 #endif
         }
     }else transient();
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     if(s.profiling){s.metrics.staticBufferEntries=s.staticBuffers.size();s.metrics.staticBufferBytes=s.staticBytes;s.metrics.staticBufferEntryLimit=s.staticBufferEntryLimit;s.metrics.staticBufferPages=s.staticPages.size();}
 #endif
     auto& p=*s.activeSet;auto command=s.host.commandBuffer();

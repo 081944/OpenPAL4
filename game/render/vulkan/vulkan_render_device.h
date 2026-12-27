@@ -3,6 +3,7 @@
 #include "vulkan_host.h"
 #include <memory>
 #include <functional>
+#include <vector>
 
 namespace pal4::vulkan {
 class VulkanRenderTexture;
@@ -16,6 +17,15 @@ void ConfigureMainSamples(portable::RenderDevice&,unsigned requested,
 VkSampleCountFlagBits ActiveSampleCount(portable::RenderDevice&);
 // Borrowed, frame-scoped render pass. Throws for foreign/inactive devices.
 VkRenderPass ActiveRenderPass(portable::RenderDevice&);
+// [PAL4_OHOS 启用] 启动阶段全量管线预热需要提前创建的渲染通道描述。
+struct WarmupRenderPass {
+    VkRenderPass pass{};
+    VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
+    bool shadowMask{false}; // 该通道是否使用阴影 specialization 变体
+};
+// 主动创建主/离屏、clear/load 的全部渲染通道组合并缓存，避免进入新场景时
+// 首次绘制才同步创建通道与管线。仅在帧内调用（需已建立主附件）。
+std::vector<WarmupRenderPass> PrimeWarmupRenderPasses(portable::RenderDevice&);
 std::array<VkFormat,2> ActiveAttachmentFormats(portable::RenderDevice&);
 VkExtent2D ActiveExtent(portable::RenderDevice&);
 VkRect2D ActiveViewport(portable::RenderDevice&);

@@ -2,7 +2,7 @@
 
 #include "atomic_raster.h"
 #include "atomic_clip_visibility.h"
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 #include "static_lease_tracker.h"
 #endif
 #include <unordered_map>
@@ -72,7 +72,7 @@ public:
     bool PrimeStaticMesh(rw::Atomic&,const void*,const std::shared_ptr<void>&,
                          std::optional<std::size_t> meshIndex={},const AtomicMesh* prepared=nullptr);
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     // Draw only an already-owned, compatible static cache entry. False means
     // the caller must execute the original librw path.
     static bool TrySubmitCachedScene(rw::Atomic&,const std::shared_ptr<void>&,const void*,std::size_t,
@@ -95,7 +95,7 @@ private:
 #endif
     };
     std::unordered_map<const void*,CachedMesh> staticMeshes_;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     StaticLeaseTracker staticLeaseTracker_;
 #endif
     // DrawMesh uploads synchronously; retain capacity, never a previous pose.

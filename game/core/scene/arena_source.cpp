@@ -286,7 +286,10 @@ Texture ArenaSource::ReadOriginalTexture(std::string_view directory,std::string_
     return std::move(*texture);
 }
 std::optional<Texture> ArenaSource::TryReadOriginalTexture(std::string_view directory,std::string_view name) {
-    auto [package,prefix]=OriginalDirectory(directory);
+    // Clang 15 (HarmonyOS NDK) cannot capture structured bindings in lambdas.
+    const auto original_dir=OriginalDirectory(directory);
+    const auto& package=original_dir.first;
+    const auto& prefix=original_dir.second;
     const auto texture_name=NormalizeOriginalTextureName(name);
     const auto first_candidate=texture_name+".dds";
     const auto key=prefix+texture_name;auto& source=impl_->originals[package];
@@ -445,7 +448,10 @@ std::shared_ptr<ShadowHookNames> ArenaSource::ReadOriginalShadowHookNames(){
 }
 OriginalAnimationCatalog ArenaSource::CreateOriginalAnimations(std::string_view directory,std::vector<std::uint32_t> hierarchy) {
     if(hierarchy.empty())return {};
-    auto [package,prefix]=OriginalDirectory(directory);
+    // Clang 15 (HarmonyOS NDK) cannot capture structured bindings in lambdas.
+    const auto original_dir=OriginalDirectory(directory);
+    const auto& package=original_dir.first;
+    const auto& prefix=original_dir.second;
     auto& cached=impl_->originals[package];if(!cached)cached=std::make_shared<Impl::Original>(impl_->game_data/package);
     auto archive=cached;
     OriginalAnimationCatalog result;result.names=archive->AnimationNames(prefix,impl_->animation_catalog_scans,impl_->animation_catalog_cache_hits,impl_->animation_name_list_loads,impl_->animation_names_enumerated,impl_->animation_find_probes);

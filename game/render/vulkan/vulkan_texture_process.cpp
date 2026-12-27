@@ -137,7 +137,8 @@ struct ShadowTextureProcess::Impl {
         create.stage.module=shader;
         create.stage.pName="main";
         create.layout=pipelineLayout;
-        const auto result=vkCreateComputePipelines(host.device(),VK_NULL_HANDLE,1,&create,nullptr,&pipeline);
+        // [PAL4_OHOS 启用] 复用宿主的持久化管线缓存，避免冷启动时重编 compute 管线。
+        const auto result=vkCreateComputePipelines(host.device(),host.pipelineCache(),1,&create,nullptr,&pipeline);
         vkDestroyShaderModule(host.device(),shader,nullptr);
         Check(result,"create shadow compute pipeline");
     }

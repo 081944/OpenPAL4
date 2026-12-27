@@ -304,8 +304,21 @@ std::optional<std::vector<std::uint8_t>> ReadUiMember(ChapterHost& session,std::
         session.ui_package=std::make_unique<PackageReader>(*session.ui_package_stream);
     }
     std::string key(member);std::replace(key.begin(),key.end(),'/','\\');
+    // The original cpk index is case-insensitive; normalize the cache key so
+    // mixed-case references to the same layout/imageset share one entry.
+    std::string cache_key=key;
+    for(char& c:cache_key)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(const auto cached=session.ui_member_cache.find(cache_key);cached!=session.ui_member_cache.end())
+        return cached->second;
     if(!session.ui_package->Find(key))return {};
-    auto bytes=session.ui_package->Read(key);session.trace<<"original UI member="<<key<<" bytes="<<bytes.size()<<'\n';return bytes;
+    auto bytes=session.ui_package->Read(key);session.trace<<"original UI member="<<key<<" bytes="<<bytes.size()<<'\n';
+    constexpr std::size_t max_entry_bytes=4u*1024u*1024u;
+    constexpr std::size_t max_cache_bytes=64u*1024u*1024u;
+    if(bytes.size()<=max_entry_bytes && bytes.size()<=max_cache_bytes-session.ui_member_cache_bytes){
+        session.ui_member_cache_bytes+=bytes.size();
+        session.ui_member_cache.emplace(std::move(cache_key),bytes);
+    }
+    return bytes;
 }
 
 void SelectGameAnimation(ChapterHost& session,std::uint32_t index,std::string_view action) {
@@ -580,7 +593,7 @@ void StopGame(ChapterHost& session) {
     if(session.monster_scene_runtime){session.monster_scene_runtime->Close();session.monster_scene_runtime.reset();}
     if(session.game_media)session.game_media->Cancel();
     session.tutorial.reset();session.tutorial_catalog.clear();session.tutorial_presentation.reset();session.tutorial_presentation_id=0;
-    session.dialog.reset();session.dialog_assets.reset();session.ui_package.reset();session.ui_package_stream.reset();session.dialog_frames.close();session.dialog_revision=0;session.dialog_clear_pending=true;
+    session.dialog.reset();session.dialog_assets.reset();session.ui_package.reset();session.ui_package_stream.reset();session.ui_member_cache.clear();session.ui_member_cache_bytes=0;session.dialog_frames.close();session.dialog_revision=0;session.dialog_clear_pending=true;
     session.time_script.reset();
     session.ui_countdown.reset();session.ui_countdown_expiry.reset();
     session.game.reset();session.game_script_bytes.Clear();session.game_modules.clear();session.time_script_modules.clear();session.game_effect.reset();session.game_media.reset();session.game_settings.reset();session.game_arena.reset();session.sound_services.reset();session.game_services.reset();session.game_frames.close();

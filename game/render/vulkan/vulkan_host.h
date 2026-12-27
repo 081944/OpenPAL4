@@ -63,6 +63,11 @@ public:
     // The renderer retires framebuffers before the swapchain attachments.
     virtual void BindSwapchainRetirement(std::function<void()> callback) = 0;
     virtual void UnbindSwapchainRetirement() noexcept = 0;
+    // [PAL4_OHOS 启用] 持久化 VkPipelineCache；非鸿蒙平台保持 VK_NULL_HANDLE，
+    // 行为与上游完全一致。GPU 管线编译结果可跨启动复用，避免每次冷启动重编。
+    virtual VkPipelineCache pipelineCache() const noexcept { return VK_NULL_HANDLE; }
+    // [PAL4_OHOS 启用] 预热完成后立即把管线缓存落盘，减少异常退出造成的重复编译。
+    virtual void FlushPipelineCache() {}
     virtual VkDevice device() const noexcept = 0;
     virtual VkPhysicalDevice physicalDevice() const noexcept = 0;
     virtual VkQueue queue() const = 0;

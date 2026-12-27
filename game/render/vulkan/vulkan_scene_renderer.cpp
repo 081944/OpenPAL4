@@ -104,7 +104,7 @@ struct NativeAtomic {
     rw::Atomic* atomic{};
     std::vector<std::size_t> drawIndices;
     std::vector<rw::TexCoords> baseUv;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     // Stable identity per actual Atomic/mesh, even for shared geometries.
     std::vector<std::unique_ptr<std::uint8_t>> cacheKeys;
 #endif
@@ -115,7 +115,7 @@ struct NativeAtomic {
     mutable DffMatrix boundsMatrix{};
     mutable DffWorldBox worldBox{};
     mutable std::uint8_t lastRejectPlane{6};
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     std::vector<rw::TexCoords> baseLightUv;
     bool identityUvSafe{},identityLightUvSafe{};
 #endif
@@ -190,13 +190,13 @@ void BuildNativeDff(SceneResources& resources, const Scene& scene) {
             if (draw == original.draws.end())
                 throw std::invalid_argument("Vulkan environment DFF mesh appearance is unbound");
             node.drawIndices.push_back(std::size_t(draw - original.draws.begin()));
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             node.cacheKeys.push_back(std::make_unique<std::uint8_t>(0));
 #endif
         }
         if (geometry->numTexCoordSets && geometry->texCoords[0])
             node.baseUv.assign(geometry->texCoords[0], geometry->texCoords[0] + geometry->numVertices);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         if(geometry->numTexCoordSets>1 && geometry->texCoords[1])
             node.baseLightUv.assign(geometry->texCoords[1],geometry->texCoords[1]+geometry->numVertices);
         node.identityUvSafe=IdentityUvBitsSafe(std::span<const rw::TexCoords>(node.baseUv));
@@ -286,14 +286,14 @@ void RenderNativeMesh(const NativeAtomic& node, std::size_t meshIndex, const Dra
     if(lightmap && (geometry.numTexCoordSets<2 || !geometry.texCoords[1]))
         throw std::logic_error("Vulkan lightmapped DFF lacks its second UV set");
     bool skipUv0=false,skipUv1=false;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     const bool cacheable=!appearance.preserve_native_uv && appearance.uv[0]==kIdentityUv && appearance.uv[1]==kIdentityUv && !rw::Skin::get(&geometry);
     if(cacheable && rw::MatFX::getEffects(mesh.material)==rw::MatFX::NOTHING){
         skipUv0=IdentityUvUnchanged(std::span<const rw::TexCoords>(node.baseUv),geometry.texCoords[0],node.identityUvSafe);
         skipUv1=lightmap && IdentityUvUnchanged(std::span<const rw::TexCoords>(node.baseLightUv),geometry.texCoords[1],node.identityLightUvSafe);
     }
     const bool cacheStatic=cacheable && skipUv0 && (!lightmap || skipUv1) &&
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(PAL4_OHOS)
        // Each cached BinMesh currently owns a vertex copy. Avoid multiplying
        // the memory footprint of large, multi-material scenery.
        (node.drawIndices.size()==1 || (node.drawIndices.size()<=4 && geometry.numVertices<=1024)) &&
@@ -320,7 +320,7 @@ void RenderNativeMesh(const NativeAtomic& node, std::size_t meshIndex, const Dra
     auto color = Color(appearance.color.data());
     if (appearance.modulate_material == false) color = {255,255,255,255};
     std::vector<rw::uint32> counts;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     const bool singleMesh=node.drawIndices.size()==1;
     const auto singleCount=singleMesh?meshes[0].numIndices:rw::uint32{};
     if(!singleMesh)
@@ -337,11 +337,11 @@ void RenderNativeMesh(const NativeAtomic& node, std::size_t meshIndex, const Dra
         rw::TexCoords* uv;
         const std::vector<rw::TexCoords>& baseUv;
         bool restoreUv;
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         bool singleMesh;rw::uint32 singleCount;
 #endif
         ~RestoreMesh() {
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             if(singleMesh)meshes[0].numIndices=singleCount;
 #endif
             for (std::size_t i = 0; i < counts.size(); ++i) meshes[i].numIndices = counts[i];
@@ -349,7 +349,7 @@ void RenderNativeMesh(const NativeAtomic& node, std::size_t meshIndex, const Dra
             if (restoreUv && !baseUv.empty()) std::copy(baseUv.begin(), baseUv.end(), uv);
         }
     } restore{meshes, counts, *mesh.material, mesh.material->color, geometry.texCoords[0], node.baseUv, !skipUv0
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         ,singleMesh,singleCount
 #endif
     };
@@ -365,7 +365,7 @@ void RenderNativeMesh(const NativeAtomic& node, std::size_t meshIndex, const Dra
                 uv[1] * source.u + uv[3] * source.v + uv[5]};
         }
     ScopedAtomicLightmap light(lightmap,lightScale,alphaCutoff,blend?1:0,static_cast<int>(culling),sky,!appearance.preserve_native_uv);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     ScopedStaticAtomic cache(cacheStatic?std::weak_ptr<void>(staticLease):std::weak_ptr<void>{},node.cacheKeys.at(meshIndex).get(),meshIndex);
 #else
     (void)staticLease;
@@ -416,7 +416,7 @@ Batch BuildBatch(const Scene& scene, const Draw& draw, std::uint32_t offset, std
 }
 
 void DrawBspAtomic(SceneResources& resources,Batch& batch,bool cacheable){
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(PAL4_OHOS)
     // These are generated single-material batches. Preserve the regular RW
     // path for alternate pipelines, custom callbacks and animated UVs.
     if(cacheable && batch.atomic->renderCB==rw::Atomic::defaultRenderCB && rw::engine &&
@@ -744,7 +744,7 @@ public:
                     mergeProbe.Observe(node,mesh,current,resources_->lightmaps[index],resources_->alpha[index],
                                        resources_->blendSources[index],options.alpha_cutoff,meshCulling);
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
                     if(current.visible && !(options.alpha_queue && (resources_->alpha[index] || current.color[3]<1.f) && current.sort_distance)) {
                         // The checked synchronous range keeps the same camera
                         // and transforms. External callbacks still recheck.

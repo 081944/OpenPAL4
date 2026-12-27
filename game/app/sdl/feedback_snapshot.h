@@ -12,7 +12,11 @@
 
 namespace pal4::sdl_game {
 // A value-only allowlist: never pass raw status JSON, dialog text, or paths.
-enum class FeedbackPlatform { windows, android, switch_console, ios, macos, linux_desktop };
+#ifdef __APPLE__
+enum class FeedbackPlatform { windows, android, switch_console, ios, macos, linux_desktop, harmonyos };
+#else
+enum class FeedbackPlatform { windows, android, switch_console, linux_desktop, harmonyos };
+#endif
 struct FeedbackSnapshot {
     FeedbackPlatform platform{FeedbackPlatform::windows};
     std::string_view version, world, scene, page;
@@ -36,7 +40,8 @@ inline void WriteFeedbackSnapshot(std::ostream& output,const FeedbackSnapshot& s
         s.platform==FeedbackPlatform::ios?"ios":s.platform==FeedbackPlatform::macos?"macos":
         s.platform==FeedbackPlatform::linux_desktop?"linux":
         s.platform==FeedbackPlatform::android?"android":
-        s.platform==FeedbackPlatform::switch_console?"switch":"windows";
+        s.platform==FeedbackPlatform::switch_console?"switch":
+        s.platform==FeedbackPlatform::harmonyos?"harmonyos":"windows";
     out<<"{\"platform\":\""<<platform<<'"';
     const auto id=[&](const char* key,std::string_view value,std::size_t limit){
         if(FeedbackIdentifier(value,limit))out<<",\""<<key<<"\":\""<<value<<'"';

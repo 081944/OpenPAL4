@@ -25,6 +25,10 @@ std::int32_t CombatLiveStats::CurrentStat(std::uint32_t index) const noexcept {
 std::int32_t CombatLiveStats::SetHealthState(std::uint32_t value,bool player) {
     if(test_health_lock_ && value==3u)
         value=static_cast<std::uint32_t>(CombatHealthState(CurrentStat(7),Stat(0)));
+#ifdef PAL4_OHOS
+    if(freeze_vitals_ && value==3u)
+        value=static_cast<std::uint32_t>(CombatHealthState(CurrentStat(7),Stat(0)));
+#endif
     struct Runtime final : IActorDamageEventRuntime {
         std::int32_t& state; ICombatLiveStatEvents& events;std::array<std::uint32_t,3> record{};
         Runtime(std::int32_t& s,ICombatLiveStatEvents& e):state(s),events(e){}
@@ -77,8 +81,25 @@ void CombatLiveStats::SetDebugHealthFloor(std::int32_t value) {
     if(current<=0 || debug_health_floor_<=current)return;
     (void)SetCurrentStat(7u,debug_health_floor_);
 }
+#ifdef PAL4_OHOS
+void CombatLiveStats::FreezeVitals() {
+    if(freeze_vitals_)return;
+    frozen_health_=CurrentStat(7u);
+    frozen_mana_=CurrentStat(9u);
+    freeze_vitals_=true;
+}
+void CombatLiveStats::UnfreezeVitals() {
+    if(!freeze_vitals_)return;
+    freeze_vitals_=false;
+    (void)SetCurrentStat(7u,frozen_health_);
+    (void)SetCurrentStat(9u,frozen_mana_);
+}
+#endif
 std::int32_t CombatLiveStats::SetCurrentStat(std::uint32_t index, std::int32_t requested) {
     if (index >= 10) return static_cast<std::int32_t>(index);
+#ifdef PAL4_OHOS
+    if(freeze_vitals_ && (index==7u || index==9u))return CurrentStat(index);
+#endif
     const bool lockedHealth=index==7u && test_health_lock_;
     if(lockedHealth)requested=test_health_lock_;
     else if(index==7u && debug_health_floor_>0 && CurrentStat(7u)>0)
@@ -100,6 +121,9 @@ std::int32_t CombatLiveStats::AddCurrentStat(std::uint32_t index, std::int32_t d
     return SetCurrentStat(index, std::bit_cast<std::int32_t>(bits));
 }
 void CombatLiveStats::SetValidatedRaw(std::uint32_t index,std::uint32_t value) {
+#ifdef PAL4_OHOS
+    if(freeze_vitals_ && (index==7u || index==9u))return;
+#endif
     if(index==7u && test_health_lock_)WriteHealthRaw(value);
     else if(index==7u && debug_health_floor_>0 && CurrentStat(7u)>0){
         (void)PlayerPropertyValidator::Set(properties_,index,std::bit_cast<std::int32_t>(value));
@@ -111,6 +135,9 @@ void CombatLiveStats::SetValidatedRaw(std::uint32_t index,std::uint32_t value) {
 }
 void CombatLiveStats::WriteCurrentRaw(std::uint32_t index,std::uint32_t value) {
     if(index>=10)throw std::out_of_range("invalid Combat current stat");
+#ifdef PAL4_OHOS
+    if(freeze_vitals_ && (index==7u || index==9u))return;
+#endif
     if(index==7u && test_health_lock_){properties_.words[51+index]=std::bit_cast<std::uint32_t>(test_health_lock_);return;}
     if(index==7u && debug_health_floor_>0 && CurrentStat(7u)>0){
         const auto requested=std::bit_cast<std::int32_t>(value);

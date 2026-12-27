@@ -67,9 +67,16 @@ OpenAlSound3d::OpenAlSound3d(OpenAlDistanceModel model,Result result,OpenAlLoopb
     impl_->render_samples=reinterpret_cast<LPALCRENDERSAMPLESSOFT>(alcGetProcAddress(impl_->device,"alcRenderSamplesSOFT"));
     const ALCenum channels=format.channels==1?ALC_MONO_SOFT:ALC_STEREO_SOFT;
     Require(supported && impl_->render_samples && supported(impl_->device,format.sample_rate,channels,ALC_SHORT_SOFT),"OpenAL loopback format unavailable");
-    const ALCint attributes[]{ALC_FORMAT_CHANNELS_SOFT,channels,ALC_FORMAT_TYPE_SOFT,ALC_SHORT_SOFT,ALC_FREQUENCY,format.sample_rate,0};
+    // The loopback device mixes into SDL_mixer on its own audio thread, where
+    // OpenAL Soft's integer-output limiter (a full dynamic-range compressor)
+    // costs ~6% of total CPU cycles. Disable it explicitly and apply a small
+    // fixed listener gain so peaks stay below 0 dBFS without clipping.
+    const ALCint attributes[]{ALC_FORMAT_CHANNELS_SOFT,channels,ALC_FORMAT_TYPE_SOFT,ALC_SHORT_SOFT,
+                              ALC_FREQUENCY,format.sample_rate,
+                              ALC_OUTPUT_LIMITER_SOFT,ALC_FALSE,0};
     impl_->context=alcCreateContext(impl_->device,attributes);Require(impl_->context,"OpenAL loopback context unavailable");impl_->Current();
     InitializeOpenAl(model,impl_->buffer_callback);
+    alListenerf(AL_GAIN,0.9f);CheckAl();
 }
 void OpenAlSound3d::RenderLoopback(std::int16_t* output,int frames) noexcept{impl_->render_samples(impl_->device,output,frames);}
 OpenAlSound3d::~OpenAlSound3d()=default;

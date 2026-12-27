@@ -33,16 +33,32 @@ struct Audio::Impl {
     bool movie_muted{};
     explicit Impl(AudioBindings b):bindings(std::move(b)){
         if(!bindings.trace || !bindings.sound_owner || !bindings.sound_generation || !bindings.music_generation || !bindings.music_finished)throw std::invalid_argument("incomplete audio bindings");
+#ifndef PAL4_OHOS
         Check(SDL_InitSubSystem(SDL_INIT_AUDIO)==0);initialized=true;
-        try{Check((Mix_Init(MIX_INIT_MP3)&MIX_INIT_MP3)!=0);Check(Mix_OpenAudio(48000,AUDIO_S16SYS,2,1024)==0);opened=true;Check(Mix_AllocateChannels(32)==32);
+        try{
+            Check((Mix_Init(MIX_INIT_MP3)&MIX_INIT_MP3)!=0);
+            Check(Mix_OpenAudio(48000,AUDIO_S16SYS,2,1024)==0);opened=true;
+            Check(Mix_AllocateChannels(32)==32);
+#else
+        // HarmonyOS uses one process-lifetime mixer opened by
+        // EnsurePersistentAudioMixer(); recreating OHAudioRenderer crashes.
+        Check(Mix_AllocateChannels(32)==32);
+#endif
             if(bindings.levels){
                 const auto volume=[&](unsigned index){const float value=(*bindings.levels)[index];if(!std::isfinite(value))throw std::runtime_error("invalid saved audio level");return static_cast<int>(std::clamp(value,0.0f,1.0f)*MIX_MAX_VOLUME);};
                 Mix_VolumeMusic(volume(0));Mix_Volume(-1,volume(1));
             }
-            (*bindings.trace)<<"audio mixer opened rate=48000 channels=2 sound_slots=32"<<std::endl;}
+            (*bindings.trace)<<"audio mixer opened rate=48000 channels=2 sound_slots=32"<<std::endl;
+#ifndef PAL4_OHOS
+        }
         catch(...){if(opened)Mix_CloseAudio();Mix_Quit();SDL_QuitSubSystem(SDL_INIT_AUDIO);throw;}
+#endif
     }
+#ifndef PAL4_OHOS
     ~Impl(){samples.clear();music_stream.reset();Mix_HaltMusic();if(music)Mix_FreeMusic(music);if(opened)Mix_CloseAudio();Mix_Quit();if(initialized)SDL_QuitSubSystem(SDL_INIT_AUDIO);}
+#else
+    ~Impl(){samples.clear();music_stream.reset();Mix_HaltMusic();if(music)Mix_FreeMusic(music);}
+#endif
     void MusicPause(){
         const bool paused=app_paused||music_paused;
 #if defined(__SWITCH__) && !SDL_MIXER_VERSION_ATLEAST(2,6,0)

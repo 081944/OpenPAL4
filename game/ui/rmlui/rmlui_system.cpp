@@ -160,9 +160,11 @@ public:
         return result;
     }
 
-    void Open(std::span<const std::uint8_t> sceneRgba) override {
-        if(toolbar_)throw std::logic_error("Rml System presentation is already open");
-        backdrop_.assign(sceneRgba.begin(),sceneRgba.end());
+    void EnsureChrome() {
+        // Retain the chrome documents and their decoded PNG imagesets across
+        // System close/reopen; rebuilding them on every portrait tap costs
+        // ~200 ms on HarmonyOS due to lodepng decode and RML layout.
+        if(toolbar_)return;
         toolbar_=NewPage("sysToolBar");
         frame_=NewPage("frameToolbar");
         info_=NewPage("gameInfo");
@@ -180,9 +182,35 @@ public:
         frame_->BindInput([this](const ControlPointerEvent& event) {
             if(event.kind==ControlPointerEvent::Kind::activate && event.control=="btnClose")close_requested_=true;
         });
-        toolbar_->SetPresented(true);
-        frame_->SetPresented(true);
-        info_->SetPresented(true);
+    }
+
+    void WarmupStep() override {
+        if(warmup_step_>=4)return;
+        EnsureChrome();
+        const auto loadHidden=[](const std::shared_ptr<ControlPageView>& page){
+            page->SetHidden(false);
+            page->SetHidden(true);
+        };
+        // Stop warming if the player opened System before warmup finished.
+        switch(warmup_step_++){
+            case 0: loadHidden(toolbar_);break;
+            case 1: loadHidden(frame_);break;
+            case 2: loadHidden(info_);break;
+            case 3:
+                if(!role_view_)role_view_=NewPage("RoleStateWindow");
+                loadHidden(role_view_);
+                break;
+            default: break;
+        }
+    }
+
+    void Open(std::span<const std::uint8_t> sceneRgba) override {
+        backdrop_.assign(sceneRgba.begin(),sceneRgba.end());
+        warmup_step_=4;
+        EnsureChrome();
+        toolbar_->SetHidden(false);
+        frame_->SetHidden(false);
+        info_->SetHidden(false);
         UpdateInfo();
         for(unsigned i=0;i<tabs.size();++i)toolbar_->SetEnabled(tabs[i].control,Enabled(i+1));
         host_.scene_ui.help_topic=5;
@@ -360,12 +388,13 @@ public:
         magic_view_.reset();
         mission_.reset();
         mission_view_.reset();
-        role_.reset();
-        role_view_.reset();
-        frame_.reset();
+        if(role_ && selected_==role_selector){try{role_->Close();}catch(...){}}
+        // Keep the chrome/role documents hidden but loaded for the next open.
+        if(role_view_)role_view_->SetHidden(true);
+        if(frame_)frame_->SetHidden(true);
         help_.reset();
-        info_.reset();
-        toolbar_.reset();
+        if(info_)info_->SetHidden(true);
+        if(toolbar_)toolbar_->SetHidden(true);
         backdrop_.clear();
         close_requested_=return_to_toolbar_=false;
         quit_request_=false;
@@ -457,6 +486,10 @@ public:
 
     void PointerMove(float x,float y) override {
         if(!toolbar_)return;
+        // [PAL4_OHOS] SystemMenu is only hit-tested while its own page is selected,
+        // but its hover refresh on presentation must use the live pointer rather
+        // than a stale coordinate from the last time the system page was open.
+        if(settings_)settings_->SetPointer(x,y);
         const auto next=Hit(x,y);
         if(capture_==PointerTarget::none && hovered_==PointerTarget::role && next!=hovered_)
             role_->PointerCancel();
@@ -587,19 +620,23 @@ private:
         warning_->SetPresented(true);
     }
     void OpenSettings() {
+        const bool can_save=storage_save_available_ && CanSaveChapter(host_);
         if(!settings_) {
             settings_=rmlui::CreateSystemMenuView(context_,root_,reader_);
-            settings_->SetEnabled(0,storage_save_available_ && CanSaveChapter(host_));
+            settings_->SetEnabled(0,can_save);
             settings_->BindInput([this](unsigned button){if(button==1)OpenStorage(true);else if(button==0 && storage_save_available_ && CanSaveChapter(host_))OpenStorage(false);else if(button==2)OpenOriginalOptions();else if(button==3)ConfirmQuit();});
             settings_->BindOptions([this](unsigned index){ChangeOriginalOption(index);},[this](unsigned index,float value,bool preview){ChangeOriginalAudio(index,value,preview);});
         }
-        settings_->SetEnabled(0,storage_save_available_ && CanSaveChapter(host_));
+        settings_->SetEnabled(0,can_save);
         settings_->SetOptions(false);
         settings_->SetPresented(true);
         if(gamepad_dispatch_){pad_settings_=settings_->Snapshot().enabled[0]?0u:1u;
             for(unsigned i=0;i<4;++i)settings_->SetHighlighted(i,i==pad_settings_);}
         host_.scene_ui.help_topic=13;
-        if(host_.arena && host_.arena->description.type==2)OpenStorage(true);
+        // [PAL4_OHOS] 从底部柜子图标进入系统页时直接展示存档栏目：可存档场景打开
+        // 「储存游戏」，只读场景（含原版 type==2 迷宫/战斗）打开「读取游戏」。
+        if(can_save)OpenStorage(false);
+        else if(storage_load_available_)OpenStorage(true);
     }
     void RefreshOriginalOptions() {
         if(!host_.global_settings || !host_.global_snapshot)throw std::logic_error("System options require global settings");
@@ -847,6 +884,7 @@ private:
     std::vector<std::uint8_t> backdrop_;
     std::function<void(float)> worldBackground_;
     std::shared_ptr<ControlPageView> toolbar_,frame_,info_,role_view_,mission_view_;
+    unsigned warmup_step_{};
     std::unique_ptr<RmlSceneHelp> help_;
     PointerTarget chrome_hit_front_{PointerTarget::none};
     std::shared_ptr<PromptView> warning_;

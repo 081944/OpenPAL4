@@ -7,7 +7,7 @@
 #include <cstring>
 #include "atomic_ambient.h"
 #include "effect_pixel_center.h"
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 #include "atomic_clip_visibility.h"
 #include "core/base/frame_profile.h"
 #endif
@@ -156,7 +156,7 @@ rw::vulkan::AtomicSubmission AtomicSubmission::Callback() noexcept {
     return {this, &AtomicSubmission::Submit};
 }
 
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 bool AtomicSubmission::TrySubmitCachedScene(rw::Atomic& atomic,const std::shared_ptr<void>& lease,const void* key,std::size_t mesh,
                                            const std::array<std::uint8_t,4>& color){
     if(!rw::engine || !key || !rw::engine->vulkanSubmission.hostContext ||
@@ -192,7 +192,7 @@ void AtomicSubmission::PrepareFrame(){
             raster_.Begin();
             preparedFrame_=frame;
             {
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
                 portable::profile::Scope timing("vulkan.static.cpu_collect");
                 if(staticLeaseTracker_.RemoveExpired())
 #endif
@@ -222,7 +222,7 @@ void AtomicSubmission::Submit(void* context, rw::Atomic* atomic, rw::vulkan::Ato
         auto [entry,created]=self.staticMeshes_.try_emplace(key);
         if(!created && staticKey)++self.staticDffCacheHits_;
         if(created){try{
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
             self.staticLeaseTracker_.Track(lease);
 #endif
             entry->second.lease=lease;entry->second.mesh=CopyStaticAtomic(*atomic);
@@ -301,7 +301,7 @@ void AtomicSubmission::DrawMesh(AtomicMesh& mesh,const void* key,const std::shar
             for (unsigned k = 0; k < 4; ++k)
                 mvp[column * 4 + row] += viewProjection_[k * 4 + row] * mesh.objectToWorld[column * 4 + k];
     ApplyEffectPixelCenter(mvp,effectViewport_[0],effectViewport_[1]);
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     // Scripted cameras can leave most of the world inside the RW bounds.
     // Test the exact submitted MVP, never a shadow or offscreen projection.
     if(device_ &&

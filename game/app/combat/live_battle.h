@@ -2,6 +2,7 @@
 #include <memory>
 #include <ostream>
 #include <functional>
+#include <cstdint>
 
 class ChapterCombatPlayerReady;
 namespace pal4 { class NativeScriptEventRouter; class RandomNumberGenerator; class NativeDialogSettingsSnapshot; class IAnimationEventQueueActivityRuntime; }

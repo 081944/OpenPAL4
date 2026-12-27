@@ -5,6 +5,11 @@
 #include "core/combat/combat_battle_end_dispatcher.h"
 #include "core/combat/combat_system_ui.h"
 #include "core/scripting/native_script_event_router.h"
+#ifdef PAL4_OHOS
+#include "core/combat/ohos_auto_battle.h"
+#include "core/combat/combat_skill_execution.h"
+#include "core/inventory/inventory.h"
+#endif
 #include <array>
 #include <optional>
 #include <stdexcept>
@@ -46,7 +51,29 @@ struct ChapterCombatBattleEnd::Impl final:pal4::ICombatBattleEndRuntime {
     std::uint32_t CombatConsole()override{return in.ui.GetConsole();}
     void UnsubscribeConsole(std::uint32_t c)override{in.ui.UnsubscribeConsoleEvents(c);}
     bool IsCombatInactive(std::uint32_t s)override{if(s!=in.system.Token())throw std::invalid_argument("Combat end system");return in.system.ReadByte(s+516u)!=0u;}
-    std::uint32_t PrepareReport()override{if(report || copy || prize)throw std::logic_error("Combat report still borrowed");report=PrepareChapterCombatReport(in.system,in.stats,in.start,in.skills);return report_token;}
+    std::uint32_t PrepareReport()override{
+        if(report || copy || prize)throw std::logic_error("Combat report still borrowed");
+        report=PrepareChapterCombatReport(in.system,in.stats,in.start,in.skills);
+#ifdef PAL4_OHOS
+        auto& auto_state=pal4::portable::OhosAutoBattle();
+        if(auto_state.active){
+            // 固定按「一等」(rank 1) 结算：额外 4 件随机奖励 + 金钱/经验 ×1.6。
+            // 报告字节偏移 +8 即 words[2]，结算界面与奖励处理器共用此字段。
+            if(auto_state.rank_pending){report->words[2]=1u;auto_state.rank_pending=false;}
+            // 韩菱纱 (ROLE_ID 1002) 在队时自动获得怪物身上的可偷取道具。
+            bool lingsha_present=false;
+            for(const auto& slot:in.players.Slots())
+                if(slot.active && slot.role.Number("ROLE_ID")==1002u){lingsha_present=true;break;}
+            if(lingsha_present)
+                for(const auto& [id,count]:auto_state.stealables){
+                    in.inventory.Add(id,count);
+                    in.execution.NotifyInventoryChange(id,count);
+                }
+            auto_state=pal4::portable::OhosAutoBattleState{};
+        }
+#endif
+        return report_token;
+    }
     std::uint32_t CopyReport(std::uint32_t a)override{if(a!=report_token || !report || copy)throw std::invalid_argument("Combat report copy");copy=*report;return copy_token;}
     std::uint32_t ProcessRewards(std::uint32_t a)override{
         if(a!=copy_token || !copy || prize)throw std::invalid_argument("Combat reward report");

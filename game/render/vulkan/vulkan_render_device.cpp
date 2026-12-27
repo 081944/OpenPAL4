@@ -43,6 +43,24 @@ public:
         for(const auto& entry:renderPasses_)
             if(entry.second)vkDestroyRenderPass(host_.device(),entry.second,nullptr);
     }
+    // [PAL4_OHOS 启用] 预创建运行时关键渲染通道，供首次导入后全量管线预热。
+    // 键与运行时完全一致（主 pass 与离屏 RGBA8/RGBA16F 的 clear）。
+    std::vector<WarmupRenderPass> PrimeWarmupPasses() {
+        if(depthFormat_==VK_FORMAT_UNDEFINED)CreateMainAttachments();
+        std::vector<WarmupRenderPass> out;
+        // 主 pass 仅预热 clear（标题/播片已覆盖），离屏覆盖 RGBA8 阴影/捕获与
+        // RGBA16F 反射，均按运行时完全一致的附件格式与采样数。
+        const auto addOne=[&](VkFormat color,bool offscreen,VkSampleCountFlagBits samples,bool shadowMask){
+            const auto key=std::tuple{color,depthFormat_,offscreen,false,samples};
+            auto& pass=renderPasses_[key];
+            if(!pass)pass=CreateRenderPass(false,color,depthFormat_,offscreen,samples);
+            out.push_back({pass,samples,shadowMask});
+        };
+        addOne(host_.format(),false,mainSamples_,false);
+        addOne(VK_FORMAT_R8G8B8A8_UNORM,true,VK_SAMPLE_COUNT_1_BIT,true);
+        addOne(VK_FORMAT_R16G16B16A16_SFLOAT,true,VK_SAMPLE_COUNT_1_BIT,false);
+        return out;
+    }
     bool resourceChangesAllowed()const override { return !failed_ && !active_ && !ended_; }
     bool setRenderTarget(portable::RenderTexture* texture,std::string& error) override {
         if (!resourceChangesAllowed()) { error="cannot select target during a frame or after device failure"; return false; }
@@ -351,26 +369,28 @@ private:
         const auto depthFormat=selectedTarget_?selectedTarget_->depthFormat():depthFormat_;
         const auto key=std::tuple{colorFormat,depthFormat,selectedTarget_!=nullptr,resume,Samples()};
         auto& pass=renderPasses_[key];
-        if(!pass)pass=CreateRenderPass(resume);
+        if(!pass)pass=CreateRenderPass(resume,colorFormat,depthFormat,selectedTarget_!=nullptr,Samples());
         return pass;
     }
-    VkRenderPass CreateRenderPass(bool resume) {
-        const auto samples=Samples();
+    // [PAL4_OHOS 启用] 参数化渲染通道创建：全量预热时无需真正绑定离屏目标，
+    // 也能按运行时完全一致的附件格式/采样数预创建通道并复用同一缓存键。
+    VkRenderPass CreateRenderPass(bool resume,VkFormat colorFormat,VkFormat depthFormat,
+                                  bool offscreen,VkSampleCountFlagBits samples) {
         const bool resolve=samples!=VK_SAMPLE_COUNT_1_BIT;
         VkAttachmentDescription attachments[3]{};
         auto& color=attachments[0];
-        color.format=selectedTarget_?selectedTarget_->colorFormat():host_.format();
+        color.format=colorFormat;
         color.samples=samples;
         color.loadOp=resume?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         color.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;color.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout=resume?kMainImageLayout:VK_IMAGE_LAYOUT_UNDEFINED;
-        color.finalLayout=selectedTarget_?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:kMainImageLayout;
+        color.finalLayout=offscreen?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:kMainImageLayout;
         auto& depth=attachments[1];
-        depth.format=selectedTarget_?selectedTarget_->depthFormat():depthFormat_;
+        depth.format=depthFormat;
         depth.samples=samples;
         depth.loadOp=resume?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth.storeOp=selectedTarget_?VK_ATTACHMENT_STORE_OP_DONT_CARE:VK_ATTACHMENT_STORE_OP_STORE;
+        depth.storeOp=offscreen?VK_ATTACHMENT_STORE_OP_DONT_CARE:VK_ATTACHMENT_STORE_OP_STORE;
         depth.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;depth.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.initialLayout=resume?VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
         depth.finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -398,7 +418,7 @@ private:
         constexpr VkAccessFlags attachmentReads=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
         VkSubpassDependency dependencies[2]{};
         dependencies[0]={VK_SUBPASS_EXTERNAL,0,attachmentStages,attachmentStages,attachmentWrites,attachmentReads|attachmentWrites,0};
-        if(selectedTarget_ && host_.queuedShadowPasses()){
+        if(offscreen && host_.queuedShadowPasses()){
             // A previous scene may still sample the mask. Order reuse of
             // its attachments (including implicit transitions) after readers.
             dependencies[0].srcStageMask=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -543,6 +563,11 @@ VkRenderPass ActiveRenderPass(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);
     if (!native) throw std::invalid_argument("render device is not a Vulkan device");
     return native->ActivePass();
+}
+std::vector<WarmupRenderPass> PrimeWarmupRenderPasses(portable::RenderDevice& device) {
+    auto* native=dynamic_cast<Device*>(&device);
+    if (!native) throw std::invalid_argument("render device is not a Vulkan device");
+    return native->PrimeWarmupPasses();
 }
 VkExtent2D ActiveExtent(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");return native->Extent();
