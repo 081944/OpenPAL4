@@ -413,8 +413,8 @@ void CopyGroup() {
 #else
     NSSize textSize=[_message.attributedStringValue boundingRectWithSize:CGSizeMake(sw-24,sh)
         options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading].size;
-    CGFloat top=std::max<CGFloat>(0,(sh-textSize.height-4)/2);
-    _message.frame=CGRectMake(12,top,sw-24,sh-top);
+    const CGFloat messageTop=std::max<CGFloat>(0,(sh-textSize.height-4)/2);
+    _message.frame=CGRectMake(12,messageTop,sw-24,sh-messageTop);
 #endif
     if(_page!=Update)_progress.frame=CGRectMake(12,sh-6,(sw-24)*_percent/100.,3);
     _buttons[SendReport].frame=frame(S::CRASH,true);

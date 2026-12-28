@@ -64979,8 +64979,8 @@
     },
     {
       "path": "launcher/ports/apple/apple_launcher.mm",
-      "sha256": "7308fde1759b1c7282efe1ee1e4880f5141763e125eec8f2d6fa3a87b118e815",
-      "bytes": 51104
+      "sha256": "5bad318f8aa3f5b5828aa468afcf2ad382e27064202edc6d000a6c8390682ae3",
+      "bytes": 51131
     },
     {
       "path": "launcher/ports/apple/apple_storage.mm",
