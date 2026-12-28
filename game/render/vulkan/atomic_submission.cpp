@@ -34,6 +34,7 @@ struct SkinRun {
 #ifdef __SWITCH__
     SkinClipTransform clip;
     SkinRangeCache cache;
+    bool streamSorted{};
 #endif
     AtomicMesh mesh;
     SkinRows rows;
@@ -88,8 +89,8 @@ struct SkinRun {
                 std::span<const std::array<float,4>> palette,bool reducedDetail,[[maybe_unused]] std::uint64_t id){
         if(std::none_of(part.batches.begin(),part.batches.end(),[](const auto& b){return b.indexCount!=0;}))return;
 #ifdef __SWITCH__
-        if(cache.Active()!=bool(id) ||
-           (cache.SeparateTransform(transforms.size()) && transforms.back().mvp!=mvp))
+        if(streamSorted)id=0;
+        if(cache.Active()!=bool(id) || (id && !transforms.empty() && transforms.back().mvp!=mvp))
             Flush();
         const auto nv=cache.Vertices(mesh),ni=cache.Indices(mesh);
 #else
@@ -137,6 +138,14 @@ struct SkinRun {
 };
 thread_local SkinRun* currentSkinRun{};
 }
+#ifdef __SWITCH__
+// Sorting very fragmented actors interleaves transforms. Once encountered,
+// pack the rest of this queue run into transient pages. Switching back and
+// forth at each part would force a flush and a palette bind for every part.
+void StreamSortedSkinRun() noexcept {
+    if(currentSkinRun)currentSkinRun->streamSorted=true;
+}
+#endif
 void DrawSkinRun(const std::function<void()>& draws){
     if(currentSkinRun)currentSkinRun->Flush();
     // Keep the bounded upload vectors between queue runs. Nested runs must
@@ -144,6 +153,9 @@ void DrawSkinRun(const std::function<void()>& draws){
     static thread_local SkinRun scratch;
     std::optional<SkinRun> nested;
     auto& run=currentSkinRun?nested.emplace():scratch;
+#ifdef __SWITCH__
+    run.streamSorted=false;
+#endif
     struct Restore {SkinRun* previous;~Restore(){currentSkinRun->Reset();currentSkinRun=previous;}} restore{currentSkinRun};
     currentSkinRun=&run;
     ScopedSceneRasterState state(true);
@@ -180,7 +192,8 @@ FoliageStats LastFoliageStats() noexcept {return foliageStats;}
 void AtomicSubmission::BeginStaticPreparation(){raster_.BeginStaticPreparation();}
 bool AtomicSubmission::PrimeStaticMesh(rw::Atomic& atomic,const void* key,const std::shared_ptr<void>& lease,
                                        std::optional<std::size_t> meshIndex,const AtomicMesh* prepared,
-                                       rw::Texture* bspLightmap,BspCoverageBuilder* coverage){
+                                       rw::Texture* bspLightmap,BspCoverageBuilder* coverage,BspPacketBounds* bounds){
+    if(bounds)bounds->ready=false;
     if(!key || !lease)throw std::invalid_argument("static preparation needs a key and lease");
     // The live material can change while its cached vertex slice stays valid.
     // Never dereference a texture pointer retained by the slice.
@@ -196,6 +209,8 @@ bool AtomicSubmission::PrimeStaticMesh(rw::Atomic& atomic,const void* key,const 
     if(const auto found=staticMeshes_.find(key);found!=staticMeshes_.end() && found->second.lease.lock()==lease){
         const auto start=std::chrono::steady_clock::now();
         const bool admitted=raster_.PrimeStaticMesh(found->second.mesh,key,lease);
+        if(bounds && admitted && !meshIndex && !found->second.staticProp)
+            bounds->Prepare(found->second.mesh.vertices);
         prepStats.gpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         if(admitted)++prepStats.admitted;else ++prepStats.rejected;return admitted;
     }
@@ -234,6 +249,7 @@ bool AtomicSubmission::PrimeStaticMesh(rw::Atomic& atomic,const void* key,const 
         [](const auto& v){return v.color[3]==1.f;});
     if(coverage && !meshIndex && entry->second.solidVertices)
         entry->second.coverage=coverage->Prepare(mesh,bspLightmap);
+    if(bounds && !meshIndex)bounds->Prepare(mesh.vertices);
     ++prepStats.admitted;return true;
 }
 
@@ -241,9 +257,10 @@ void AtomicSubmission::PrefetchStaticMesh(const void* key,const StaticMeshHint& 
     // No map walk, pose query or texture access ahead of the actual draw.
     if(auto* entry=staticMeshes_.Hinted(key,hint)){
         __builtin_prefetch(entry);
-        __builtin_prefetch(&entry->mesh.objectToWorld);
-        __builtin_prefetch(&entry->clip);
+        __builtin_prefetch(entry->mesh.batches.data());
         __builtin_prefetch(&entry->leaseAddress);
+        __builtin_prefetch(&entry->coverage);
+        raster_.PrefetchStaticBuffer(key,entry->bufferHint);
     }
 }
 #endif
@@ -251,6 +268,61 @@ void AtomicSubmission::PrefetchStaticMesh(const void* key,const StaticMeshHint& 
 rw::vulkan::AtomicSubmission AtomicSubmission::Callback() noexcept {
     return {this, &AtomicSubmission::Submit};
 }
+
+#ifdef __SWITCH__
+bool AtomicSubmission::TrySubmitBsp(rw::Atomic& atomic,const std::shared_ptr<void>& lease,
+        const void* key,StaticMeshHint& hint,const BspPacketBounds& bounds,
+        const std::array<std::uint8_t,4>& color,rw::Texture* light,const std::array<float,4>& scale,
+        float cutoff,int blend,int culling){
+    auto* run=StaticSceneRun::Current();
+    if(!bounds.ready || !run || currentSkinRun || !device_ || effectViewport_[0] ||
+       !rw::engine || rw::engine->vulkanSubmission.hostContext!=this ||
+       rw::engine->vulkanSubmission.submitAtomic!=&AtomicSubmission::Submit ||
+       !key || atomic.geometry!=key || !atomic.geometry->meshHeader ||
+       atomic.geometry->meshHeader->numMeshes!=1 || atomic.renderCB!=rw::Atomic::defaultRenderCB)
+        return false;
+    const auto* driver=rw::engine->driver[rw::PLATFORM_VULKAN];
+    if(!driver || atomic.getPipeline()!=driver->defaultPipeline)return false;
+    run->PrepareFor(this,[this]{
+        PrepareFrame();
+        return IsMainColorPass(*device_);
+    });
+    if(!run->MainTarget())return false;
+    auto* frame=atomic.getFrame();
+    const auto* ltm=frame?frame->getLTM():nullptr;
+    if(!ltm || !BspPacketView::Identity(*ltm))return false;
+    auto* entry=staticMeshes_.Resolve(key,&hint);
+    if(!entry || !SameStaticLease(entry->lease,entry->leaseAddress,lease) || entry->staticProp ||
+       entry->mesh.batches.size()!=1 || entry->mesh.batches.front().environment)return false;
+    const auto* material=atomic.geometry->meshHeader->getMeshes()[0].material;
+    if(!material)return false;
+    // SetViewProjection invalidates this product, including after nested RW
+    // callbacks. Do not substitute the raw VP (signed zeros can differ).
+    if(!bspView_.Ready())bspView_.Set(ProjectAtomic(viewProjection_,BspPacketView::identity));
+    if(!bspView_.Ready())return false;
+    if(bspView_.Outside(bounds))return true;
+
+    // Same single-batch state as DrawMesh, without rewriting the pose,
+    // installing a TLS lightmap override or scanning the static clip cache.
+    auto& batch=entry->mesh.batches.front();
+    if(color==std::array<std::uint8_t,4>{255,255,255,255})batch.color={1,1,1,1};
+    else batch.color={color[0]/255.f,color[1]/255.f,color[2]/255.f,color[3]/255.f};
+    batch.texture=material->texture;
+    batch.lightTexture=light;
+    if(light)for(unsigned i=0;i<4;++i)batch.color[i]*=scale[i];
+    batch.alphaCutoff=cutoff>=0.f?cutoff:-1.f;
+    batch.blend=blend;
+    batch.culling=culling?3-culling:0;
+    batch.sky=false;
+    StaticDrawInfo info;
+    info.solidVertices=entry->solidVertices;
+    info.worldDiffuse=true;
+    info.bufferHint=&entry->bufferHint;
+    info.coveredBsp=entry->coverage.Matches(batch);
+    raster_.DrawStatic(entry->mesh,bspView_.mvp,key,lease,info);
+    return true;
+}
+#endif
 
 #if defined(__SWITCH__) || defined(__ANDROID__)
 bool AtomicSubmission::TrySubmitCachedScene(rw::Atomic& atomic,const std::shared_ptr<void>& lease,const void* key,std::size_t mesh,

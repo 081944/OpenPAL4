@@ -68,6 +68,9 @@ public:
     void DrawSkinRanges(const AtomicMesh&,std::span<const SkinTransform>,std::span<const std::array<float,4>> rows,
                         const std::shared_ptr<void>& bindLease={});
     void DrawParticles(std::span<const portable::ParticleInstance>,rw::Texture*,const std::array<float,16>&);
+#ifdef __SWITCH__
+    void PrefetchStaticBuffer(const void* key,const StaticMeshHint& hint) noexcept;
+#endif
     void DrawStatic(const AtomicMesh&,const std::array<float,16>&,const void* key,const std::shared_ptr<void>& lease,
                     StaticDrawInfo info={});
     // The sampled image must live through submission and GPU completion.

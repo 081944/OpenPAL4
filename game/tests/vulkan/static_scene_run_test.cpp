@@ -1,5 +1,6 @@
 #include "../../render/vulkan/static_scene_run.h"
 #include "../../render/vulkan/static_mesh_cache.h"
+#include "../../render/vulkan/bsp_packet.h"
 
 #include <stdexcept>
 
@@ -8,6 +9,59 @@ using namespace pal4::vulkan;
 
 void Check(bool ok,const char* reason){
     if(!ok)throw std::runtime_error(reason);
+}
+
+void CheckBspPacket(){
+    struct Point {float x,y,z;};
+    struct Ltm {Point right,up,at,pos;};
+    Ltm pose{{1,0,0},{0,1,0},{0,0,1},{0,0,0}};
+    Check(BspPacketView::Identity(pose),"identity BSP pose");
+    pose.pos.x=-0.f;
+    Check(!BspPacketView::Identity(pose),"changed zero sign");
+    pose.pos.x=1.f;
+    Check(!BspPacketView::Identity(pose),"translated frame");
+    struct Vertex {std::array<float,3> position;};
+    BspPacketView view;
+    BspPacketBounds bounds;
+    const auto box=[&](Vertex a,Vertex b){
+        bounds.Prepare(std::array{a,b});
+        return view.Outside(bounds);
+    };
+    Check(!box({{2,0,0}},{{3,0,1}}),"no camera");
+    view.Set(BspPacketView::identity);
+    for(unsigned axis=0;axis<3;++axis)for(float dir:{-1.f,1.f}){
+        Vertex a{{0,0,.5f}},b=a;
+        a.position[axis]=2*dir;
+        b.position[axis]=3*dir;
+        Check(box(a,b),"fully outside clip plane");
+        b.position[axis]=axis==2 && dir<0?0:dir;
+        Check(!box(a,b),"mixed merged packet touches plane");
+        b.position[axis]+=1.e-6f*dir;
+        Check(!box(a,b),"clip rounding guard");
+    }
+    auto p=BspPacketView::identity;
+    p[11]=1;p[15]=0;p[10]=.5f; // w=z
+    view.Set(p);
+    Check(!box({{0,0,-1}},{{0,0,2}}),"near crossing");
+    Check(box({{0,0,-2}},{{0,0,-1}}),"behind eye");
+    p[0]=1;p[8]=1;p[12]=.1f;
+    view.Set(p);
+    Check(box({{0,0,1}},{{.1f,0,100}}),"x exceeds w over long sloped bounds");
+    Check(!box({{-.2f,0,1}},{{.1f,0,100}}),"varying support corner retained");
+    p=BspPacketView::identity;
+    p[12]=-16000.f;
+    view.Set(p);
+    Check(!box({{16001.01f,0,0}},{{16001.02f,0,1}}),"cancellation margin");
+    Check(box({{16002,0,0}},{{16003,0,1}}),"world coordinate offset");
+    view.Reset();
+    Check(!view.Outside(bounds),"invalidated projection");
+    p[4]=std::numeric_limits<float>::quiet_NaN();
+    view.Set(p);
+    Check(!view.Ready() && !view.Outside(bounds),"invalid replacement matrix");
+    view.Set(BspPacketView::identity);
+    Check(!box({{2,0,0}},{{3,p[4],1}}),"nonfinite input invalidates packet");
+    bounds.Prepare(std::array<Vertex,0>{});
+    Check(!bounds.ready && !view.Outside(bounds),"empty packet");
 }
 
 void CheckRun(){
@@ -171,6 +225,7 @@ void CheckMeshHints(){
 }
 
 int main(){
+    CheckBspPacket();
     CheckRun();
     CheckLiveSkinView();
     CheckLease();

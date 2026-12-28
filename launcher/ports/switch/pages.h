@@ -130,16 +130,16 @@ inline bool InfoPage(Screen &s, Page page, const launcher::Update &update, int s
     return more;
 }
 
-inline void Options(Screen &s, Page page, std::string_view filename, bool option, bool performance,
+inline void Options(Screen &s, Page page, std::string_view packagePath, bool option,
                     bool multiple, bool uploading) {
     if (Files(page)) {
         const bool saves = page == Page::saves;
         s.text(72, 150, saves ? ui::importSaves : ui::importData, 27, s.colors.accent);
-        if (filename.empty()) {
+        if (packagePath.empty()) {
             s.text(72, 215, saves ? "SD 卡未发现 .pal4save" : "SD 卡未发现 .pal4data", 22, s.colors.text);
             s.text(72, 280, "请将文件放在 SD 卡根目录或 switch 目录，再重新进入此页面。", 21, s.colors.muted);
         } else {
-            s.text(72, 211, filename, 21, s.colors.text, 1136, 2);
+            s.text(72, 211, packagePath, 21, s.colors.text, 1136, 2);
             s.button(Option, std::string(option ? "[已选] " : "[未选] ") +
                 (saves ? "覆盖已有存档（会备份）" : "同时导入存档") + "   X 切换");
             if (multiple) {
@@ -148,17 +148,13 @@ inline void Options(Screen &s, Page page, std::string_view filename, bool option
             }
             s.button(Accept, "A 导入", true);
         }
-    } else if (page == Page::settings) {
-        s.text(72, 150, "画质预设", 27, s.colors.accent);
-        s.button(Quality, performance ? "性能优先：关闭阴影" : "原画质：保留阴影", true);
-        s.text(72, 310, "点按画质或按左右键切换并保存，其他设置请在游戏内调整。", 20, s.colors.muted);
     } else if (page == Page::install) {
         s.text(72, 150, "更新已下载并验证", 27, s.colors.accent);
         s.button(Accept, "A 安装更新并重启", true);
     } else if (page == Page::replace) {
         s.text(72, 150, "确认覆盖已有存档？", 27, s.colors.warning);
         s.text(72, 215, "同槽旧存档及预览会先备份，再导入新存档。请确认存档包：", 21, s.colors.text);
-        s.text(72, 285, filename, 20, s.colors.text, 1136, 3);
+        s.text(72, 285, packagePath, 20, s.colors.text, 1136, 6);
         s.button(Replace, "A 确认覆盖并备份", true);
     } else if (page == Page::crash) {
         s.text(72, 150, ui::upload, 27, s.colors.warning);

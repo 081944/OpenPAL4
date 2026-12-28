@@ -1,5 +1,45 @@
 # SDL player integration status
 
+### Switch: synchronous BSP submission
+
+The private BSP batch records the bounds of its own successfully prepared
+vertex slice (including all draws of a merged slice). On the main color pass
+only, a default single-material atomic with identity LTM and unchanged identity
+UVs can use the exact projected identity product and six homogeneous support
+planes. Uncertain bounds fail open. Material tint, lightmap, winding, cutout
+threshold, texture revision checks and GPU page ownership stay live. Animated
+UV restoration, custom callbacks, observers, deferred draws, nested skin runs,
+the sky and auxiliary targets retain their normal submission paths.
+
+Run `pal4_vk_static_scene_run` for the packet math and scope contract. For a
+device comparison use the same M19/1 gate save, binary settings and shadow
+mode, including both staircase directions. Check BSP CPU time separately
+from present timing; compare the masked edges, lightmaps and sky at both
+landings. Do not infer a speedup from the culling test alone.
+
+For a bounded, prewarmed scene cache with no outstanding staging transfers,
+spread stale-owner checks over successive passes. The resume key is a copy,
+not a map iterator. Revision and sampler checks at lookup remain immediate.
+Pending uploads, pressure and low-memory mode retain full scans. Never
+advance eviction past the frame-slot lifetime guard.
+
+### Switch: fragmented actors and UI image reuse
+
+The normal distance shortcut groups eligible actors beyond 450 world units.
+At 128 or more Atomic bindings, retain the per-part alpha order instead.
+When the first such part enters a sorted skin run, switch the rest of that
+run to streamed vertices: alternating transforms otherwise flush the range
+cache repeatedly. The next independent run starts in normal mode. Compare
+Q04/CN11 and CN11Y at the same duration, including both turns and idle time.
+
+A UI raster can retain one retired single-level RGBA8 image (up to 512 KiB)
+with its view and linear clamp sampler. Reuse requires the same extent, no
+pending upload and normal memory mode. The new draw still uploads every
+pixel and writes its descriptor. This is not a texture atlas or permission
+to reuse an active frame's image.
+
+### Earlier player checks
+
 2026-12-01: At 1280×720 with original shadows, the Windows VK hidden
 M01/1 replay ran both scripted battles with tenfold combat speed enabled,
 returned to the scene twice and finished the story sequence at 11100. The

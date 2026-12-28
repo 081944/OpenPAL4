@@ -108,6 +108,9 @@ struct Texture {
     VkSampler sampler{};
     VkDeviceSize allocationBytes{};
     TextureUpload upload;
+#ifdef __SWITCH__
+    std::uint32_t uiWidth{},uiHeight{};
+#endif
 };
 struct ProfileScope {double* target{};std::chrono::steady_clock::time_point start;
     explicit ProfileScope(double* value):target(value),start(value?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{}){}
@@ -265,6 +268,15 @@ struct AtomicRaster::Impl {
     using TextureMap=std::map<TextureKey,CachedTexture>;
     TextureMap cachedTextures;
     TextureUploadPool uploads;
+#ifdef __SWITCH__
+    // One retired, single-level UI image per raster. Reuse the allocation
+    // and view, never its pixels, descriptor set, or transfer fence.
+    Texture retiredUi{};
+    // Only stale-owner cleanup is incremental. A queued transfer, pressure
+    // or low-memory mode always gets a full scan on the next pass.
+    std::optional<TextureKey> sceneTrimNext;
+    bool pendingCacheUpload{};
+#endif
     // A map node survives insertions. Validate the entire stamp and sampling
     // state on a hit and invalidate the single possible alias before erasure.
     using TextureNode=TextureMap::value_type;
@@ -339,6 +351,9 @@ struct AtomicRaster::Impl {
         if(persistentDescriptorPool)vkDestroyDescriptorPool(host.device(),persistentDescriptorPool,nullptr);
 #endif
         for(auto& [key,value]:cachedTextures)DestroyTexture(value.texture);
+#ifdef __SWITCH__
+        DestroyTexture(retiredUi);
+#endif
         uploads.Clear(host.device());
 #if defined(__SWITCH__) || defined(__ANDROID__)
         staticBuffers.clear();for(auto& page:staticPages)DestroyBuffer(page->storage);staticPages.clear();
@@ -377,6 +392,17 @@ struct AtomicRaster::Impl {
         if(t.memory)vkFreeMemory(host.device(),t.memory,nullptr);
         t={};
     }
+    void RecycleOrDestroy(Texture& t) noexcept {
+#ifdef __SWITCH__
+        // Called only where the existing frame-slot/age checks already
+        // permit destruction. Never make a pending transfer reusable.
+        if(ui && t.uiWidth && t.uiHeight && !t.upload.fence && t.sampler && t.view &&
+           !lowMemory && t.allocationBytes<=512*1024){
+            std::swap(retiredUi,t);
+        }
+#endif
+        DestroyTexture(t);
+    }
     void EvictTexture(TextureMap::iterator& entry) noexcept {
         auto& slot=Recent(entry->first);
         if(slot==&*entry)slot=nullptr;
@@ -384,7 +410,7 @@ struct AtomicRaster::Impl {
 #if defined(__SWITCH__) || defined(__ANDROID__)
         if(entry->second.descriptor)spareSets[spareCount++]=entry->second.descriptor;
 #endif
-        DestroyTexture(entry->second.texture);
+        RecycleOrDestroy(entry->second.texture);
         entry=cachedTextures.erase(entry);
     }
     void TrimTextureCache() {
@@ -407,8 +433,26 @@ struct AtomicRaster::Impl {
         // Cold images often reach age 121 together after a camera cut.
         // Spread driver work unless the byte budget needs immediate relief.
         unsigned retired=0;
-        for(auto entry=cachedTextures.begin();entry!=cachedTextures.end();){
+        auto entry=cachedTextures.begin();
+#ifdef __SWITCH__
+        const bool slice=retainScene && !pendingCacheUpload && cachedTextures.size()>64;
+        if(slice && sceneTrimNext)entry=cachedTextures.lower_bound(*sceneTrimNext);
+        sceneTrimNext.reset();
+        pendingCacheUpload=false;
+        auto budget=(cachedTextures.size()+15)/16;
+#endif
+        for(;entry!=cachedTextures.end();){
+#ifdef __SWITCH__
+            if(slice && (!budget || retired>=4)){
+                sceneTrimNext=entry->first;
+                break;
+            }
+            if(slice)--budget;
+#endif
             RetireTextureUpload(entry->second.texture,false);
+#ifdef __SWITCH__
+            if(entry->second.texture.upload.fence)pendingCacheUpload=true;
+#endif
             if(!lowMemory && retired>=4 && cachedTextureBytes<=maxRetained){++entry;continue;}
             const auto age=textureFrame-entry->second.lastFrame;
             if(age+1<protectedSlots){++entry;continue;}
@@ -448,7 +492,7 @@ struct AtomicRaster::Impl {
         }
         frame.bufferCursor=0;
         frame.pageUsed=0;
-        for(auto& texture:frame.textures)DestroyTexture(texture);
+        for(auto& texture:frame.textures)RecycleOrDestroy(texture);
         if(frame.renderTextureSampler)vkDestroySampler(host.device(),frame.renderTextureSampler,nullptr);
         frame.renderTextureSampler=VK_NULL_HANDLE;
         frame.renderTextureSets.clear();
@@ -554,6 +598,9 @@ struct AtomicRaster::Impl {
         }
         try {
             CreateTexture(source,*texture,cacheable,worldDiffuse);
+#ifdef __SWITCH__
+            if(cacheable && texture->upload.fence)pendingCacheUpload=true;
+#endif
             if(hasCutout)*hasCutout=texture->hasCutout;
 #if defined(__SWITCH__) || defined(__ANDROID__)
             VkDescriptorSet set{};
@@ -579,16 +626,30 @@ struct AtomicRaster::Impl {
         TextureUpload upload{};
         void* mapped{};
         try{
-            VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};image.imageType=VK_IMAGE_TYPE_2D;image.format=VK_FORMAT_R8G8B8A8_UNORM;
-            image.extent={width,height,1};image.mipLevels=tail.count+1;image.arrayLayers=1;image.samples=VK_SAMPLE_COUNT_1_BIT;image.tiling=VK_IMAGE_TILING_OPTIMAL;
-            image.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
-            Check(vkCreateImage(host.device(),&image,nullptr,&t.image),"create optimal sampled image");
-            VkMemoryRequirements req{};vkGetImageMemoryRequirements(host.device(),t.image,&req);VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(host.physicalDevice(),&props);
-            std::uint32_t imageType=props.memoryTypeCount;for(std::uint32_t i=0;i<props.memoryTypeCount;++i)if((req.memoryTypeBits&(1u<<i))&&(props.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){imageType=i;break;}
-            if(imageType==props.memoryTypeCount)for(std::uint32_t i=0;i<props.memoryTypeCount;++i)if(req.memoryTypeBits&(1u<<i)){imageType=i;break;}
-            if(imageType==props.memoryTypeCount)throw std::runtime_error("no optimal sampled image memory");
-            VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};alloc.allocationSize=req.size;alloc.memoryTypeIndex=imageType;
-            Check(vkAllocateMemory(host.device(),&alloc,nullptr,&t.memory),"allocate optimal sampled image");Check(vkBindImageMemory(host.device(),t.image,t.memory,0),"bind optimal sampled image");t.allocationBytes=req.size;
+            VkMemoryRequirements req{};
+            VkPhysicalDeviceMemoryProperties props{};
+            vkGetPhysicalDeviceMemoryProperties(host.physicalDevice(),&props);
+            VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+#ifdef __SWITCH__
+            if(ui && !tail.count && retiredUi.uiWidth==width && retiredUi.uiHeight==height){
+                t=std::exchange(retiredUi,{});
+            }else
+#endif
+            {
+                VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};image.imageType=VK_IMAGE_TYPE_2D;image.format=VK_FORMAT_R8G8B8A8_UNORM;
+                image.extent={width,height,1};image.mipLevels=tail.count+1;image.arrayLayers=1;image.samples=VK_SAMPLE_COUNT_1_BIT;image.tiling=VK_IMAGE_TILING_OPTIMAL;
+                image.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+                Check(vkCreateImage(host.device(),&image,nullptr,&t.image),"create optimal sampled image");
+                vkGetImageMemoryRequirements(host.device(),t.image,&req);
+                std::uint32_t imageType=props.memoryTypeCount;for(std::uint32_t i=0;i<props.memoryTypeCount;++i)if((req.memoryTypeBits&(1u<<i))&&(props.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){imageType=i;break;}
+                if(imageType==props.memoryTypeCount)for(std::uint32_t i=0;i<props.memoryTypeCount;++i)if(req.memoryTypeBits&(1u<<i)){imageType=i;break;}
+                if(imageType==props.memoryTypeCount)throw std::runtime_error("no optimal sampled image memory");
+                alloc.allocationSize=req.size;alloc.memoryTypeIndex=imageType;
+                Check(vkAllocateMemory(host.device(),&alloc,nullptr,&t.memory),"allocate optimal sampled image");Check(vkBindImageMemory(host.device(),t.image,t.memory,0),"bind optimal sampled image");t.allocationBytes=req.size;
+#ifdef __SWITCH__
+                if(ui && !tail.count){t.uiWidth=width;t.uiHeight=height;}
+#endif
+            }
             if(performance::policy.reuseUploads && !lowMemory)upload=uploads.Take(bytes);
             if(upload.fence){
                 Check(vkResetFences(host.device(),1,&upload.fence),"reset texture upload fence");
@@ -621,7 +682,7 @@ struct AtomicRaster::Impl {
             const auto command=upload.command;
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;Check(vkBeginCommandBuffer(command,&begin),"begin UI staging command");
             VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};barrier.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;barrier.image=t.image;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,image.mipLevels,0,1};
+            barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;barrier.image=t.image;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,tail.count+1,0,1};
             vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
             VkBufferImageCopy copies[BspMipTail::maxLevels]{};
             copies[0].imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copies[0].imageExtent={width,height,1};
@@ -630,7 +691,7 @@ struct AtomicRaster::Impl {
                 auto& copy=copies[i+1];copy.bufferOffset=baseBytes+offset;
                 copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i+1,0,1};copy.imageExtent={w,h,1};
             }
-            vkCmdCopyBufferToImage(command,upload.buffer,t.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,image.mipLevels,copies);
+            vkCmdCopyBufferToImage(command,upload.buffer,t.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,tail.count+1,copies);
             barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
             vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
@@ -690,6 +751,11 @@ struct AtomicRaster::Impl {
                 tail.Build(pixels,width,height,stride);
 #endif
             CreateOptimalSampledImage(t,pixels,width,height,stride,tail);
+#ifdef __SWITCH__
+            // UI always uses RGBA8, one mip level, linear clamp and no
+            // scene anisotropy. The upload overwrote all texels.
+            if(ui && t.view && t.sampler)return;
+#endif
             // Do not pin a second full set of scene pixels until the next frame.
             if(lowMemory)RetireTextureUpload(t,true);
         }
@@ -1270,6 +1336,15 @@ void AtomicRaster::Impl::BuildPipelines(PipelineSet& p,VkRenderPass pass,VkSampl
         }
     }
 }
+#ifdef __SWITCH__
+void AtomicRaster::PrefetchStaticBuffer(const void* key,const StaticMeshHint& hint) noexcept {
+    if(auto* entry=impl_->staticBuffers.Hinted(key,hint)){
+        __builtin_prefetch(entry);
+        __builtin_prefetch(&entry->vertices.offset);
+        __builtin_prefetch(&entry->indices.offset);
+    }
+}
+#endif
 void AtomicRaster::Draw(const AtomicMesh& mesh,const std::array<float,16>& matrix,const VkRect2D* requestedScissor) {
     Record(mesh,matrix,requestedScissor,VK_NULL_HANDLE);
 }

@@ -1,11 +1,21 @@
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
 
 namespace rw {struct Atomic;}
 namespace pal4::vulkan {
+// Very fragmented characters can alternate materials hundreds of times in
+// file order. Keep their original per-Atomic alpha sort even at a distance.
+inline constexpr bool FragmentedSkin(std::size_t atomics) noexcept {return atomics>=128;}
+inline constexpr bool GroupDistantSkin(std::size_t atomics,float distanceSquared) noexcept {
+    return !FragmentedSkin(atomics) && distanceSquared>450.f*450.f;
+}
+#ifdef __SWITCH__
+void StreamSortedSkinRun() noexcept;
+#endif
 // Only for contiguous, observer-free actor commands in a sorted scene queue.
 void DrawSkinRun(const std::function<void()>& draws);
 

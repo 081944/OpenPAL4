@@ -17,6 +17,8 @@
 #endif
 #if defined(__SWITCH__)
 #include "../../ports/switch/tap_events.h"
+#include "../../ports/switch/shadow_queue.h"
+#include "buffered_player_diagnostics.h"
 #include "vulkan_dff_merge_stats.h"
 #include "atomic_submission.h"
 #endif
@@ -167,6 +169,11 @@
 #include <stdexcept>
 #include <system_error>
 #include "player_host.h"
+#if defined(__SWITCH__)
+#define PAL4_SWITCH_LAUNCHER_OVERLAY 1
+#include "../../../launcher/ports/switch/debug_overlay.h"
+#include "core/session/android_party_debug.h"
+#endif
 #if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_DESKTOP_PANEL)
 #define PAL4_GAME_PANEL 1
 #include "core/session/android_party_debug.h"
@@ -350,10 +357,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
         if(!o.material_study.empty() && !o.material_export)fragmentShader=host.ShaderPath("material_study.frag.spv");
 #endif
         const auto uiAssets=o.rmlui_data.string();auto uiReader=MakeRmlPlayerUiReader(h,o.save_root);
-#ifdef __APPLE__
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+        const auto renderPreferences=pal4::switch_game::LoadLauncherRendering(o.save_root);
+#elif defined(__APPLE__)
         const auto renderPreferences=pal4::apple::LoadRendering(o.save_root);
 #else
         const auto renderPreferences=pal4::vulkan::LoadRenderPreferences(o.save_root);
+#endif
+#ifdef __SWITCH__
+        pal4::switch_game::ConfigureShadowQueue(!o.no_shadows);
 #endif
         vulkanPlatform=std::make_unique<pal4::vulkan::SdlPlayerPlatform>(window,vertexShader,
             fragmentShader,uiAssets,playerLog.Ui(),uiReader,renderPreferences);
@@ -418,6 +430,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 if(resources){resourceLimits(resources);resources<<'\n';}
             }
         }
+#endif
+#ifdef __SWITCH__
+        BufferedPlayerDiagnostics diagnostics(h.snapshots,h.directory,h.trace,
+            !host.LiveStatus() && !o.profile_frames && o.load_slot!=90);
 #endif
         try{
             host.PrepareSaveRoot(o.save_root,o.data.parent_path());
@@ -620,6 +636,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             });
 #if defined(__ANDROID__) || defined(PAL4_IOS)
             playerOptions.ConfigureVirtualPad(host.ForceVirtualPad(),[&host](bool value){host.SaveForceVirtualPad(value);});
+#endif
+#ifdef __SWITCH__
+            playerOptions.PreferSmoothDetail(o.no_shadows);
 #endif
             if(host.OpenTitleSettingsAtStartup() && menu && !o.start && o.load_slot<0 && !o.continue_background){
                 const auto current=settingsPlatform->Current();
@@ -1090,6 +1109,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
 #ifndef PAL4_R36S
             std::unique_ptr<GameFeedback> feedback;
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+            std::unique_ptr<pal4::switch_game::DebugOverlay> switchOverlay;
+            if(host.UseLauncherOverlay() && !o.hidden && !o.self_test){
+                try{
+                    auto settings=pal4::switch_game::LauncherSettings::Load(o.save_root);
+                    if(settings.fps || settings.graph || settings.debug)
+                        switchOverlay=std::make_unique<pal4::switch_game::DebugOverlay>(settings);
+                }catch(const std::exception& error){h.trace<<"Switch overlay unavailable: "<<error.what()<<std::endl;}
+            }
+#endif
 #ifdef PAL4_DESKTOP_PANEL
             DesktopPanel panelControls;
 #elif defined(PAL4_GAME_PANEL)
@@ -1111,9 +1140,13 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 RenderDevice& device;
                 ~FeedbackOverlayBinding(){pal4::vulkan::SetMainFrameOverlay(device,{});}
             } feedbackBinding{backend->device()};
-            if(feedback)pal4::vulkan::SetMainFrameOverlay(backend->device(),[&]{
+            if(feedback
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+               || switchOverlay
+#endif
+            )pal4::vulkan::SetMainFrameOverlay(backend->device(),[&]{
                 try{
-                    if(feedback->TakeCaptureRequest()){
+                    if(feedback && feedback->TakeCaptureRequest()){
                         FeedbackSnapshot state;
 #if defined(__ANDROID__)
                         state.platform=FeedbackPlatform::android;
@@ -1198,7 +1231,12 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     }
                     uiFrames.Draw([&]{
                         const auto size=vulkanPlatform->UiContext().GetDimensions();
-                        feedback->Draw(size.x,size.y);
+                        if(feedback)feedback->Draw(size.x,size.y);
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+                        if(switchOverlay)switchOverlay->Draw(vulkanPlatform->NativeHost(),size.x,size.y,
+                            started && !h.loading_visible && h.players.Prepared() && !(media && media->PlayingMovie()),
+                            feedback && feedback->IsOpen());
+#endif
 #ifdef PAL4_DESKTOP_PANEL
                         panelControls.Draw(size.x,size.y,window,feedback->IsOpen(),started);
 #elif defined(PAL4_IOS)
@@ -1214,7 +1252,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             while(running && host.Poll(h.trace)){
                 if(h.recovery && host.ConsumeBackgroundSaveRequest())background.Request(saveBackground);
                 profile::FrameScope frameProfile;
-                pal4::vulkan::SetVulkanReducedDetail(vulkanPlatform->Backend(),h.settings.ReduceDistantDetail());
+                pal4::vulkan::SetVulkanReducedDetail(vulkanPlatform->Backend(),playerOptions.ReducedDetail());
                 // Camera projections track the output aspect while preserving
                 // the 600-unit reference height used by gameplay overlays.
                 const auto outputExtent=vulkanPlatform->NativeHost().extent();
@@ -2438,6 +2476,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #elif defined(PAL4_IOS)
                     if(applePanel && feedback && !feedback->IsOpen() && applePanel->HandleEvent(event,window))continue;
 #endif
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+                    if(switchOverlay && switchOverlay->Handle(event))continue;
+#endif
                     if(feedback && feedback->HandleEvent(event,window))continue;
 #endif
 #if defined(__ANDROID__) || defined(__APPLE__)
@@ -3200,6 +3241,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 }
 #endif
                 auto pad=controller.Sample();
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+                if(switchOverlay)switchOverlay->Filter(controller,pad);
+#endif
 #ifdef _WIN32
                 if(testEquipmentPad && (pad.confirm.pressed || pad.cancel.pressed || pad.secondary.pressed ||
                    pad.previous_category.pressed || pad.next_category.pressed || pad.up || pad.down || pad.left || pad.right))
@@ -3395,6 +3439,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         media && !media->PlayingMovie();
                 };
                 const bool gamepadStorySpeed=x && storySpeedAvailable();
+#endif
 #ifdef PAL4_GAME_PANEL
                 const bool storySpeedVisible=storySpeedAvailable();
                 panelControls.PresentStorySpeed(storySpeedVisible);
@@ -4275,7 +4320,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         if(step && fastForward && !stillFastForwarding())break;
 #endif
                         if(vulkanLogoRequested)break;
-#ifdef __ANDROID__
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+                        if(!step && switchOverlay && switchOverlay->DebugEnabled())
+                            pal4::portable::ApplyPartyDebug(h,switchOverlay->Take(),rmlCombatFactory.get());
+#elif defined(__ANDROID__)
                         if(!step)pal4::portable::ApplyPartyDebug(h,pal4::sdl_game::TakePartyDebugActions(),
                                                                rmlCombatFactory.get());
 #elif defined(PAL4_GAME_PANEL)
@@ -4310,6 +4358,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     if(h.scene_cg)h.scene_cg->SetFrameElapsed(fastForward?stepPlan.seconds:gameElapsed);
                     if(vulkanLogoRequested){
                         vulkanLogoRequested=false;
+#ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
+                        if(switchOverlay)switchOverlay->Reset();
+#endif
 #ifdef PAL4_GAME_PANEL
                         panelControls.PresentStorySpeed(false);
                         panelControls.PresentMovieSkip(0);
@@ -4453,7 +4504,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     } else
                     if(media->PlayingMovie()){presenter.BeginFrame();media->DrawMovie(presenter.RenderWidth(),presenter.RenderHeight());}
                     else{if(!h.arena)presenter.BeginFrame();
-                        if(h.arena && uiFrames.DrawInsideScene())DrawChapter(h,gameElapsed,presenter.RenderWidth(),presenter.RenderHeight(),[&](RenderDevice&){
+                        if(h.arena && uiFrames.DrawInsideScene()){
+                            DrawChapter(h,gameElapsed,presenter.RenderWidth(),presenter.RenderHeight(),[&](RenderDevice&){
                             profile::Scope composition("scene.compose");
 #ifdef __SWITCH__
                             if(!o.test_no_scene_retain)
@@ -4480,7 +4532,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                             captureScene=captureScene || trapCaptureFrame!=0u;
 #endif
                             if(captureScene)presenter.RequestCapture();
-                        });
+                            });
+                        }
                         else{DrawChapter(h,gameElapsed,presenter.RenderWidth(),presenter.RenderHeight());uiFrames.Draw([&]{ui.DrawDialog(gameElapsed);rmlStore.Draw(gameElapsed);});}}
                 }
                 else if(pictureGallery){
@@ -4936,7 +4989,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         h.trace<<"frame profile ms="<<cpuFrameMs
                                <<" elapsed_ms="<<frameElapsed*1000<<" sim_ms="<<frame.simulation_seconds*1000
                                <<" steps="<<frame.simulation_frames<<" diagnostic_step="<<frame.debug_timing
-                               <<" reduced_detail="<<h.settings.ReduceDistantDetail();
+                               <<" reduced_detail="<<playerOptions.ReducedDetail();
                         for(unsigned i=0;i<frame.count;++i){
                             const auto& event=frame.events[i];
                             if(event.duration_ms>=.25)

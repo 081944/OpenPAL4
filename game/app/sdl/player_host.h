@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+
 namespace pal4::sdl_game {
 
 struct PlayerStartupDefaults {
@@ -45,6 +46,9 @@ public:
     // Hosts without a live consumer can keep just the final scene snapshot.
     virtual bool LiveStatus() const { return true; }
     virtual bool NeedsSdlVideo() const { return true; }
+#ifdef __SWITCH__
+    virtual bool UseLauncherOverlay() const { return false; }
+#endif
     virtual bool OpenTitleSettingsAtStartup() const { return false; }
     virtual bool ConsumeBackgroundSaveRequest() { return false; }
 #if defined(__ANDROID__) || defined(PAL4_IOS)

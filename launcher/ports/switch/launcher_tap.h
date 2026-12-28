@@ -7,12 +7,13 @@ namespace ui = launcher::ui;
 using HitBox = ui::Rect;
 static_assert(touchWidth == ui::width && touchHeight == ui::height);
 enum class Page { home, details, data, settings, install, saves, replace, about, help, crash, manage };
-enum class TapAction { none, confirm, back, toggle, next, previous, quality, theme };
+enum class TapAction { none, confirm, back, toggle, next, previous, theme };
 enum class Item {
     play = ui::homeIndex(ui::HomeAction::Play), settings = ui::homeIndex(ui::HomeAction::Settings),
     data = ui::homeIndex(ui::HomeAction::Data), about = ui::homeIndex(ui::HomeAction::About),
     help = ui::homeIndex(ui::HomeAction::Help), exit = ui::homeIndex(ui::HomeAction::Exit),
-    crash = ui::crashIndex, theme = ui::themeIndex, update = ui::updateIndex, none, manageSaves
+    crash = ui::crashIndex, theme = ui::themeIndex, update = ui::updateIndex,
+    none = -1, manageSaves = ui::resumeIndex + 1
 };
 struct LauncherHit {
     TapAction action = TapAction::none;
@@ -23,7 +24,7 @@ struct Extras {
 };
 inline constexpr HitBox Accept{72, 626, 260, 62}, Back{980, 626, 228, 62};
 inline constexpr HitBox Prev{380, 626, 205, 62}, Next{620, 626, 205, 62};
-inline constexpr HitBox Option{72, 270, 650, 58}, Quality{72, 210, 640, 65};
+inline constexpr HitBox Option{72, 270, 650, 58};
 inline constexpr HitBox Replace{380, 626, 360, 62};
 inline constexpr HitBox ImportChoice(int i) { return {72,214+i*126,1136,106}; }
 constexpr bool Contains(HitBox b, Tap p) {
@@ -57,7 +58,7 @@ constexpr LauncherHit LauncherTap(Tap p, Page page, bool busy, bool hasFiles, Ex
     }
     if (page == Page::replace)
         return {Contains(Replace,p) && hasFiles ? TapAction::confirm : TapAction::none};
-    if (page == Page::settings) return {Contains(Quality,p) ? TapAction::quality : TapAction::none};
+    if (page == Page::settings) return {}; // SettingsPage handles its own rows.
     if (Files(page) && !hasFiles) return {};
     if (Files(page) && Contains(Option,p)) return {TapAction::toggle};
     if (Files(page) || Scrollable(page)) {

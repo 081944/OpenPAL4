@@ -28,7 +28,6 @@ class SkinRangeCache {
         }
     };
     static constexpr std::size_t limit=16*1024*1024;
-    static constexpr std::size_t minStaticVertices=256;
     static constexpr std::size_t ways=8, sets=64;
     std::vector<Entry> entries_=std::vector<Entry>(ways*sets);
     std::size_t bytes_{},used_{},vertices_{},indices_{};
@@ -45,12 +44,6 @@ class SkinRangeCache {
     }
 public:
     bool Active()const noexcept{return current_!=nullptr;}
-    // A tiny fragment cannot get a private GPU page. Keep packing it with
-    // subsequent transforms rather than breaking the upload at every actor
-    // change in an interleaved alpha queue. The live draw boundaries remain.
-    bool SeparateTransform(std::size_t transforms)const noexcept {
-        return current_ && transforms==1 && vertices_>=minStaticVertices;
-    }
     std::size_t Vertices(const AtomicMesh& mesh)const{return current_?vertices_:mesh.vertices.size();}
     std::size_t Indices(const AtomicMesh& mesh)const{return current_?indices_:mesh.indices.size();}
     void Begin(AtomicMesh& mesh,std::uint64_t id){
@@ -93,7 +86,7 @@ public:
         auto& e=*current_;
         if(used_!=e.parts.size())Truncate(mesh);
         // Do not populate GPU pages for one-off or still changing ranges.
-        if(!miss_ && vertices_>=minStaticVertices && !e.lease)e.lease=std::make_shared<char>();
+        if(!miss_ && vertices_>=256 && !e.lease)e.lease=std::make_shared<char>();
         return e.lease;
     }
     void Release(AtomicMesh& mesh,bool complete) noexcept {

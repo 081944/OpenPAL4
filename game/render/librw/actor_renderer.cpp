@@ -329,6 +329,10 @@ struct LibrwActorRenderer::Impl {
 };
 void LibrwActorRenderer::Pose::Draw(std::size_t index)const{
     const auto part=queued.at(index);
+#if defined(__SWITCH__) && defined(RW_VULKAN)
+    if(vulkan::FragmentedSkin(owner->stats.original_alpha_queue.size()))
+        vulkan::StreamSortedSkinRun();
+#endif
     owner->RenderFrozenAtomic(*this,Get(part.range),part.atomic,true);
 }
 LibrwActorRenderer::LibrwActorRenderer(rw::World& world):impl_(std::make_shared<Impl>(world)) {}
@@ -797,8 +801,8 @@ void LibrwActorRenderer::RenderSubset(std::span<const portable::DrawAppearance> 
 #if defined(__SWITCH__) && defined(RW_VULKAN)
     // Interleaving hundreds of tiny skin fragments from distant NPCs makes
     // both palette offsets and draw order change on every small camera turn.
-    // Keep the actor's native part order at distance, still sorting whole
-    // actors against their neighbours. Never group observers or world draws.
+    // Keep compact actors together at distance. Fragment-heavy characters
+    // benefit from the ordinary per-part sort instead (e.g. seated crowds).
     std::optional<float> groupDistance;
     const auto finishGroup=[&](const std::shared_ptr<Pose>& pose){
         if(groupDistance && *groupDistance>0.f)
@@ -826,7 +830,8 @@ void LibrwActorRenderer::RenderSubset(std::span<const portable::DrawAppearance> 
         pose->queued.push_back({atomic,range});
 #if defined(__SWITCH__) && defined(RW_VULKAN)
         if(run && !selected && options.allowDistantBatch){
-            if(!groupDistance)groupDistance=distance>450.f*450.f?distance:0.f;
+            if(!groupDistance)groupDistance=vulkan::GroupDistantSkin(
+                impl_->stats.original_alpha_queue.size(),distance)?distance:0.f;
             if(*groupDistance>0.f)return;
         }
 #endif

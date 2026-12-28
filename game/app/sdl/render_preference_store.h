@@ -1,6 +1,9 @@
 #pragma once
 #include "../../render/vulkan/render_preferences.h"
 #include <filesystem>
+#ifdef __SWITCH__
+#include "../../../launcher/ports/switch/settings_commit.h"
+#endif
 #ifndef __ANDROID__
 #include <fstream>
 #include <stdexcept>
@@ -15,18 +18,25 @@ namespace pal4::vulkan {
 RenderPreferences LoadRenderPreferences(const std::filesystem::path&);
 void SaveRenderPreferences(const std::filesystem::path&,RenderPreferences);
 #else
-inline RenderPreferences LoadRenderPreferences(const std::filesystem::path& root) {
-    if(root.empty())return {};
+inline RenderPreferences LoadRenderPreferencesOr(const std::filesystem::path& root,RenderPreferences fallback) {
+    if(root.empty())return fallback;
+#ifdef __SWITCH__
+    std::ifstream file(switch_game::ReadSettingsPath(root/"pal4-render.cfg"));
+#else
     std::ifstream file(root/"pal4-render.cfg");
+#endif
     RenderPreferences value;
     std::string format;
-    if(!(file>>format>>value.frameRateLimit>>value.anisotropy) || format!="PAL4Render1")return {};
+    if(!(file>>format>>value.frameRateLimit>>value.anisotropy) || format!="PAL4Render1")return fallback;
     // Older PAL4Render1 files stop after anisotropy. Ignore a malformed
     // optional multiplier without losing the two existing preferences.
     std::string distance;
     if(file>>distance && distance.size()==1 && distance[0]>='0' && distance[0]<='9')
         value.renderDistance=static_cast<std::uint32_t>(distance[0]-'0');
     return value.Normalized();
+}
+inline RenderPreferences LoadRenderPreferences(const std::filesystem::path& root) {
+    return LoadRenderPreferencesOr(root,{});
 }
 inline void SaveRenderPreferences(const std::filesystem::path& root,RenderPreferences value) {
     if(root.empty())throw std::runtime_error("missing render settings directory");
@@ -38,7 +48,11 @@ inline void SaveRenderPreferences(const std::filesystem::path& root,RenderPrefer
     file<<"PAL4Render1 "<<value.frameRateLimit<<' '<<value.anisotropy<<' '<<value.renderDistance<<'\n';
     file.close();
     if(!file)throw std::runtime_error("cannot write render settings");
+#ifdef __SWITCH__
+    switch_game::CommitSettings(temp,path);
+#else
     std::filesystem::rename(temp,path);
+#endif
 }
 #endif
 } // namespace pal4::vulkan

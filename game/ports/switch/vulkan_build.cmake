@@ -8,18 +8,16 @@ set(ALSOFT_DLOPEN OFF CACHE BOOL "Use static Switch audio" FORCE)
 set(ENV{PKG_CONFIG_LIBDIR} "${DEVKITPRO}/portlibs/switch/lib/pkgconfig")
 set(PKG_CONFIG_EXECUTABLE "${DEVKITPRO}/portlibs/switch/bin/aarch64-none-elf-pkg-config" CACHE FILEPATH "Switch pkg-config")
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SWITCH_SDL REQUIRED sdl2 SDL2_mixer mpv)
+# Movies must share the game's SDL_mixer output. A second HOS audio
+# queue can abort in mpv's audio thread during a scene-to-movie handoff.
+pkg_check_modules(SWITCH_SDL REQUIRED sdl2 SDL2_mixer libavformat libavcodec libswscale libswresample libavutil)
 add_library(pal4_switch_sdl INTERFACE)
 add_library(SDL2::SDL2 ALIAS pal4_switch_sdl)
 target_include_directories(pal4_switch_sdl SYSTEM INTERFACE ${SWITCH_SDL_STATIC_INCLUDE_DIRS}
     "${DEVKITPRO}/libnx/include" "${DEVKITPRO}/portlibs/switch/include")
 target_link_directories(pal4_switch_sdl INTERFACE ${SWITCH_SDL_STATIC_LIBRARY_DIRS} "${DEVKITPRO}/libnx/lib")
-# libass in mpv references FreeType after RmlUi has already linked it.
-# Keep the same pinned archive in the rescan group, rather than allowing
-# CMake to move the pkg-config "freetype" target ahead of libass.
-list(REMOVE_ITEM SWITCH_SDL_STATIC_LIBRARIES freetype)
 target_link_libraries(pal4_switch_sdl INTERFACE "-Wl,--start-group" ${SWITCH_SDL_STATIC_LIBRARIES}
-    "$<TARGET_FILE:freetype>" nx pthread m "-Wl,--end-group")
+    nx pthread m "-Wl,--end-group")
 find_program(PAL4_GLSLANG glslangValidator REQUIRED)
 set(pal4_shader_compiler "${PAL4_GLSLANG}" -V --target-env vulkan1.2)
 set(pal4_shader_include -x)
@@ -36,11 +34,14 @@ function(pal4_add_switch_vulkan_game)
     target_compile_options(OpenAL PRIVATE -ftls-model=local-exec)
     add_executable(pal4_switch_vulkan_game)
     pal4_launcher_build_info(pal4_switch_vulkan_game)
+    set(PAL4_USE_MIXER_MOVIES ON)
     pal4_add_sdl_vulkan_player(pal4_switch_vulkan_game)
     set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../..")
+    set(switch_icon "${root}/assets/branding/openpal4.jpg")
     target_include_directories(pal4_switch_vulkan_game PRIVATE "${root}" "${root}/game")
     target_sources(pal4_switch_vulkan_game PRIVATE
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
+        "${root}/launcher/ports/switch/debug_overlay.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/error_recovery.cpp"
         "${root}/launcher/ports/switch/launcher.cpp"
         "${root}/launcher/ports/switch/switch_update.cpp"
@@ -86,8 +87,8 @@ function(pal4_add_switch_vulkan_game)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             ${shader_files} "${romfs}/shaders"
         COMMAND "${DEVKITPRO}/tools/bin/elf2nro" "$<TARGET_FILE:pal4_switch_vulkan_game>" "${nro}"
-            "--nacp=${nacp}" "--romfsdir=${romfs}"
-        DEPENDS pal4_switch_vulkan_game "${nacp}" ${shader_files} ${tls_roots}
+            "--nacp=${nacp}" "--icon=${switch_icon}" "--romfsdir=${romfs}"
+        DEPENDS pal4_switch_vulkan_game "${nacp}" "${switch_icon}" ${shader_files} ${tls_roots}
         VERBATIM)
     add_custom_target(pal4_switch_vulkan_nro DEPENDS "${nro}")
 
@@ -103,8 +104,8 @@ function(pal4_add_switch_vulkan_game)
     pal4_create_capture_nacp("${home_nacp}" "OpenPAL4 HOME" "OpenPAL4" "${switch_game_version}")
     add_custom_command(OUTPUT "${home_nro}"
         COMMAND "${DEVKITPRO}/tools/bin/elf2nro" "$<TARGET_FILE:pal4_switch_home_entry>" "${home_nro}"
-            "--nacp=${home_nacp}"
-        DEPENDS pal4_switch_home_entry "${home_nacp}"
+            "--nacp=${home_nacp}" "--icon=${switch_icon}"
+        DEPENDS pal4_switch_home_entry "${home_nacp}" "${switch_icon}"
         VERBATIM)
     add_custom_target(pal4_switch_home_nro DEPENDS "${home_nro}")
     add_dependencies(pal4_switch_vulkan_nro pal4_switch_home_nro)

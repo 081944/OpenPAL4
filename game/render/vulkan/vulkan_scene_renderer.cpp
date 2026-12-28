@@ -97,6 +97,7 @@ RwOwner<rw::Texture> CreateTexture(const Texture& texture) {
 struct Batch {
 #ifdef __SWITCH__
     StaticMeshHint hint;
+    BspPacketBounds packet;
 #endif
     RwOwner<rw::Material> material;
     RwOwner<rw::Geometry> geometry;
@@ -614,12 +615,22 @@ void DrawBspAtomic(SceneResources& resources,Batch& batch,bool cacheable){
     batch.atomic->render();
 }
 void DrawBatches(SceneResources& resources, std::size_t index, const DrawAppearance& appearance,
-                 const std::function<void(const SceneSubmission&)>& observer,float alphaCutoff,SceneCulling culling,bool sky) {
+                 const std::function<void(const SceneSubmission&)>& observer,float alphaCutoff,SceneCulling culling,bool sky,
+                 [[maybe_unused]] AtomicSubmission* immediate=nullptr) {
     auto color = Color(appearance.color.data());
     if (appearance.modulate_material == false) color = {255,255,255,255};
     for (auto& batch : resources.draws[index]) {
         batch.material->color = color;
         const bool staticUv=appearance.uv[0]==kIdentityUv && appearance.uv[1]==kIdentityUv;
+        const int blend=(resources.blendSources[index] || color.alpha<255)?1:0;
+#ifdef __SWITCH__
+        // The first draw after an animated UV must still restore both RW
+        // channels. Deferred callbacks never supply an immediate submission.
+        if(immediate && staticUv && batch.identityUv &&
+           immediate->TrySubmitBsp(*batch.atomic,resources.staticLease,batch.geometry.get(),batch.hint,batch.packet,
+                {color.red,color.green,color.blue,color.alpha},resources.lightmaps[index],resources.lightScale,
+                alphaCutoff,blend,static_cast<int>(culling)))continue;
+#endif
         if(!staticUv || !batch.identityUv) {
             for(unsigned channel=0;channel<2;++channel) {
                 auto& original=batch.original[channel];
@@ -635,7 +646,7 @@ void DrawBatches(SceneResources& resources, std::size_t index, const DrawAppeara
         }
         batch.identityUv=staticUv;
         ScopedAtomicLightmap light(resources.lightmaps[index],resources.lightScale,alphaCutoff,
-            (resources.blendSources[index] || color.alpha<255)?1:0,static_cast<int>(culling),sky,true);
+            blend,static_cast<int>(culling),sky,true);
         DrawBspAtomic(resources,batch,resources.bsp && staticUv);
     }
     if (observer) observer({SceneSubmissionStage::drawn, index, appearance.sort_distance.value_or(0.f)});
@@ -660,9 +671,17 @@ using BspSnapshot=StaticSceneQueue<SceneResources,BspQueueItem,DrawIndexedBsp>;
 #endif
 
 void DrawMergedBsp(SceneResources& resources,std::size_t index,const DrawAppearance& appearance,
-                   Batch& batch,float alphaCutoff,SceneCulling culling,bool sky){
+                   Batch& batch,float alphaCutoff,SceneCulling culling,bool sky,
+                   [[maybe_unused]] AtomicSubmission* immediate){
     auto color=Color(appearance.color.data());if(appearance.modulate_material==false)color={255,255,255,255};
     batch.material->color=color;
+#ifdef __SWITCH__
+    // This is the union packet prepared from the merged triangle list, not
+    // the bounds of its first source draw.
+    if(immediate && immediate->TrySubmitBsp(*batch.atomic,resources.staticLease,batch.geometry.get(),
+        batch.hint,batch.packet,{color.red,color.green,color.blue,color.alpha},resources.lightmaps[index],
+        resources.lightScale,alphaCutoff,0,static_cast<int>(culling)))return;
+#endif
     ScopedAtomicLightmap light(resources.lightmaps[index],resources.lightScale,alphaCutoff,0,static_cast<int>(culling),sky,true);
     DrawBspAtomic(resources,batch,true);
 }
@@ -1106,6 +1125,7 @@ public:
         const bool synchronousBsp=resources_->bsp && !options.submission_observer &&
             !options.atomic_appearance && opaqueDrawsSynchronous;
         ScopedSceneRasterState rasterState(synchronousBsp);
+        auto* immediate=synchronousBsp && !options.sky?submission_:nullptr;
 #ifdef __SWITCH__
         StaticSceneRun submissionRun(synchronousBsp && !options.sky);
         std::shared_ptr<BspSnapshot> queuedBsp;
@@ -1114,6 +1134,16 @@ public:
 #ifdef __SWITCH__
             // Only touch storage owned by the world. Neither the following
             // material nor its frame is assumed unchanged by this hint.
+            // Pull the vector's first cache line before following its
+            // pointers below. Do not dereference a future RW texture.
+            const auto ahead=index+6;
+            if(immediate && ahead<count && !visibleDraws.empty() && visibleDraws[ahead] &&
+               !resources_->alpha[ahead] && !resources_->draws[ahead].empty()){
+                const auto& future=resources_->draws[ahead].front();
+                __builtin_prefetch(&future);
+                __builtin_prefetch(&future.material);
+                __builtin_prefetch(&future.atomic);
+            }
             const auto nextDraw=index+3;
             if(synchronousBsp && submission_ && nextDraw<count && !visibleDraws.empty() &&
                visibleDraws[nextDraw] && !resources_->alpha[nextDraw] &&
@@ -1126,6 +1156,17 @@ public:
                 __builtin_prefetch(&batch.frame->ltm);
                 __builtin_prefetch(&batch.frame->root);
                 submission_->PrefetchStaticMesh(batch.geometry.get(),batch.hint);
+            }
+            // The first two stages brought in the material and geometry.
+            // Hint the last pointer hop, without reading the texture or
+            // relying on its identity, sampler, revision or current pixels.
+            const auto closeDraw=index+1;
+            if(immediate && closeDraw<count && !visibleDraws.empty() && visibleDraws[closeDraw] &&
+               !resources_->alpha[closeDraw] && !resources_->draws[closeDraw].empty()){
+                const auto& batch=resources_->draws[closeDraw].front();
+                __builtin_prefetch(batch.geometry->meshHeader);
+                __builtin_prefetch(batch.material->texture);
+                __builtin_prefetch(resources_->lightmaps[closeDraw]);
             }
 #endif
             if ((!visibleDraws.empty() && !visibleDraws[index]) || resources_->draws[index].empty()) continue;
@@ -1147,7 +1188,7 @@ public:
                     if((!visibleDraws.empty()&&!visibleDraws[next]) || (!appearance.empty() &&
                        (!appearance[next].visible || appearance[next].color!=current.color ||
                         appearance[next].uv!=current.uv || appearance[next].modulate_material!=current.modulate_material))){eligible=false;break;}}
-                if(eligible){DrawMergedBsp(*resources_,index,current,run.batch,options.alpha_cutoff,worldCulling,options.sky);
+                if(eligible){DrawMergedBsp(*resources_,index,current,run.batch,options.alpha_cutoff,worldCulling,options.sky,immediate);
                     if(bspCullStats.active){++bspCullStats.mergedRuns;bspCullStats.drawsEliminated+=run.drawCount-1;++bspCullStats.immediateSubmissions;}
                     index+=run.drawCount-1;continue;}
             }
@@ -1172,7 +1213,7 @@ public:
                     },grouped?DrawEnvironmentRun:nullptr);
             } else {
                 if(bspCullStats.active && resources_->bsp)bspCullStats.immediateSubmissions+=resources_->draws[index].size();
-                DrawBatches(*resources_, index, current, options.submission_observer,options.alpha_cutoff,worldCulling,options.sky);
+                DrawBatches(*resources_, index, current, options.submission_observer,options.alpha_cutoff,worldCulling,options.sky,immediate);
             }
         }
     }
@@ -1191,6 +1232,7 @@ public:
         if(!submission_ || !resources_->bsp)return;
         BspCoverageBuilder coverage;
         const auto prime=[&](Batch& batch,std::size_t index){
+            batch.packet.ready=false;
             auto* atomic=batch.atomic.get();if(!atomic || !batch.geometry || !batch.geometry->meshHeader ||
                 atomic->renderCB!=rw::Atomic::defaultRenderCB || !rw::engine || !rw::engine->driver[rw::PLATFORM_VULKAN] ||
                 atomic->getPipeline()!=rw::engine->driver[rw::PLATFORM_VULKAN]->defaultPipeline || rw::Skin::get(batch.geometry.get()) ||
@@ -1200,7 +1242,7 @@ public:
             for(unsigned i=0;i<batch.geometry->meshHeader->numMeshes;++i)
                 if(!meshes[i].material || rw::MatFX::getEffects(meshes[i].material)!=rw::MatFX::NOTHING)return;
             (void)submission_->PrimeStaticMesh(*atomic,batch.geometry.get(),resources_->staticLease,
-                                                {},nullptr,resources_->lightmaps[index],&coverage);
+                                                {},nullptr,resources_->lightmaps[index],&coverage,&batch.packet);
         };
         for(std::size_t i=0;i<resources_->draws.size();++i)for(auto& batch:resources_->draws[i])prime(batch,i);
         for(std::size_t i=0;i<resources_->merged.size();++i)

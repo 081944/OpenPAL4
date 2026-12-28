@@ -9,6 +9,7 @@
 #include "duplicate_card.h"
 #include "bsp_coverage.h"
 #include "bsp_backdrop_bounds.h"
+#include "bsp_packet.h"
 #endif
 #if defined(__SWITCH__) || defined(__ANDROID__)
 #include "static_lease_tracker.h"
@@ -92,7 +93,12 @@ public:
     void PrefetchStaticMesh(const void* key,const StaticMeshHint&) noexcept;
     bool PrimeStaticMesh(rw::Atomic&,const void*,const std::shared_ptr<void>&,
                          std::optional<std::size_t> meshIndex={},const AtomicMesh* prepared=nullptr,
-                         rw::Texture* bspLightmap=nullptr,BspCoverageBuilder* coverage=nullptr);
+                         rw::Texture* bspLightmap=nullptr,BspCoverageBuilder* coverage=nullptr,
+                         BspPacketBounds* bounds=nullptr);
+    // Only synchronous private BSP lists; a miss uses the regular RW path.
+    bool TrySubmitBsp(rw::Atomic&,const std::shared_ptr<void>&,const void* key,StaticMeshHint&,
+                      const BspPacketBounds&,const std::array<std::uint8_t,4>& color,
+                      rw::Texture* light,const std::array<float,4>& scale,float cutoff,int blend,int culling);
 #endif
 #if defined(__SWITCH__) || defined(__ANDROID__)
     // Draw only an already-owned, compatible static cache entry. False means
@@ -107,6 +113,7 @@ public:
     void SetViewProjection(const std::array<float, 16>& matrix) noexcept {
 #ifdef __SWITCH__
         StaticSceneRun::Invalidate(this);
+        bspView_.Reset();
         skinProjection_.Reset();
 #endif
         viewProjection_ = matrix;
@@ -143,6 +150,7 @@ private:
                     std::span<const std::array<float,4>> prepared={},std::uint64_t bindIdentity=0);
 #ifdef __SWITCH__
     ScenePoseProduct skinProjection_;
+    BspPacketView bspView_;
     bool detailPass_{};
     VkExtent2D detailExtent_{};
 #endif

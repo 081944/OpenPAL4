@@ -1,5 +1,6 @@
 #include "launcher/ports/switch/launch_policy.h"
 #include "launcher/ports/switch/launcher_tap.h"
+#include "launcher/ports/switch/package_selection.h"
 #include "launcher/ports/switch/pending_crash.h"
 #include "launcher/ports/switch/theme.h"
 #include <filesystem>
@@ -9,6 +10,8 @@
 using namespace pal4::switch_game;
 
 int main() {
+    static_assert(static_cast<int>(Item::none) < 0);
+    static_assert(static_cast<int>(Item::manageSaves) > ui::resumeIndex);
     constexpr auto id = "--pal4-dev-build=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const char *args[] = {playerPath, id, "--load-slot", "90"};
     assert(ShowLauncher(0, nullptr));
@@ -17,6 +20,41 @@ int main() {
     assert(!ShowLauncher(4, args));
     const char *direct[] = {playerPath, "--no-shadows"};
     assert(!ShowLauncher(2, direct));
+
+    for (int scenario = 0; scenario < 6; ++scenario) {
+        pal4::launcher::Flow flow;
+        StartupUpdate startup(scenario != 1, scenario == 2 ? homePath : playerPath);
+        assert(flow.BeginCheck());
+        if (scenario == 3) startup.active = false; // player interacted
+        const bool newer = scenario != 4;
+        assert(flow.FinishCheck({"0.1.7", "test", 1024}, newer));
+        assert(startup.Begin(flow, newer, scenario != 5) == (scenario == 0));
+        assert(flow.BeginDownload() == (scenario == 0));
+        if (!scenario) {
+            assert(flow.FinishDownload("cancelled"));
+            assert(flow.BeginImport(false));
+        } else if (newer) {
+            assert(flow.ShowUpdateDetails() && flow.BeginDownload());
+        }
+    }
+
+    PackageSelection packages;
+    const auto first = "sdmc:/same.pal4save", second = "sdmc:/switch/same.pal4save";
+    packages.Reset({first, second});
+    assert(packages.Label() == first && !packages.OptedIn());
+    packages.Toggle();
+    assert(packages.OptedIn() && !packages.Step(0) && packages.OptedIn());
+    assert(packages.Step(-1) && packages.Label() == second && !packages.OptedIn());
+    packages.Toggle();
+    assert(packages.Current() == second && packages.OptedIn());
+    assert(packages.Step(1) && packages.Label() == first && !packages.OptedIn());
+    packages.Toggle();
+    packages.Reset({first});
+    assert(!packages.OptedIn() && !packages.Step(1) && packages.Label() == first);
+    packages.Toggle();
+    packages.Reset({});
+    packages.Toggle();
+    assert(packages.Empty() && packages.Label().empty() && !packages.OptedIn());
 
     TapGesture g;
     assert(!g.sample(1, 1, 500, 145)); // held across transition
@@ -119,7 +157,7 @@ int main() {
     // A double tap on Import cannot confirm destructive overwrite.
     assert(LauncherTap({115,670}, Page::replace, false, true).action == TapAction::none);
     assert(LauncherTap({425,670}, Page::replace, false, true).action == TapAction::confirm);
-    assert(LauncherTap({115,220}, Page::settings, false, false).action == TapAction::quality);
+    assert(LauncherTap({115,220}, Page::settings, false, false).action == TapAction::none);
     for (auto page : {Page::install,Page::details,Page::crash})
         assert(LauncherTap({115,670}, page, false, false).action == TapAction::confirm);
     assert(LauncherTap({1000,670}, Page::home, true, false).action == TapAction::back);

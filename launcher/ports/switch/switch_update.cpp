@@ -1,5 +1,7 @@
 #include "switch_update.h"
 #include "update_urls.h"
+#include "player_install.h"
+#include "launch_policy.h"
 #include "ports/switch/https_trust.h"
 #include "launcher/core/update/update_manifest.h"
 #include "launcher/core/integrity/data_sha256.h"
@@ -32,10 +34,6 @@ bool Repo(std::string_view s) {
     const auto pos = s.find('/');
     return pos != s.npos && s.find('/', pos + 1) == s.npos && Segment(s.substr(0, pos)) &&
            Segment(s.substr(pos + 1));
-}
-bool Target(std::string_view s) {
-    return s.starts_with("sdmc:/switch/") && s.ends_with(".nro") && s.find("..") == s.npos &&
-           s.find('\\') == s.npos && s.find(':', 5) == s.npos;
 }
 struct Transfer {
     std::string text;
@@ -137,6 +135,11 @@ struct Client::Impl {
         : repo(std::move(r)), current(std::move(c)), target(std::move(t)), temporary(target + ".download") {}
     void failure(const std::exception &e) {
         std::lock_guard lock(mutex);
+        if (cancelled && state.phase == Phase::downloading) {
+            state.phase = Phase::available;
+            state.received = 0;
+            return;
+        }
         state.phase = Phase::error;
         state.error = e.what();
     }
@@ -227,7 +230,7 @@ bool Client::startDownload() {
             return false;
     }
     return p.launch(Phase::downloading, [&p] {
-        if (!Target(p.target))
+        if (p.target != switch_game::playerPath)
             throw std::runtime_error("当前不是可更新的 SD 卡 NRO，请手动更新");
         const auto m = p.manifest;
         int fd = -1;
@@ -266,12 +269,8 @@ bool Client::startDownload() {
             f = nullptr;
             if (!launcher::VerifiedPayload(m, t.count, t.hash.Finish()))
                 throw std::runtime_error("更新文件大小或 SHA-256 不匹配");
-            std::ifstream in(p.temporary, std::ios::binary);
-            char magic[4]{};
-            in.seekg(16);
-            in.read(magic, 4);
-            if (!in || std::string_view(magic, 4) != "NRO0")
-                throw std::runtime_error("更新文件不是 NRO");
+            if (!PlayerMatches(p.temporary, m.version))
+                throw std::runtime_error("更新文件不是对应版本的正式主程序");
             std::lock_guard lock(p.mutex);
             if (p.cancelled)
                 throw std::runtime_error("已取消下载");
@@ -294,51 +293,16 @@ std::string Client::installAndRestart() {
         p.state.phase = Phase::installing;
     }
     try {
-        if (!fs::exists(p.target))
-            throw std::runtime_error("原 NRO 不存在，未替换");
-        std::string backup;
-        for (unsigned i = 0; i < 1000; ++i) {
-            auto candidate = p.target + ".previous." + std::to_string(i);
-            if (!fs::exists(candidate)) {
-                backup = std::move(candidate);
-                break;
-            }
-        }
-        if (backup.empty())
-            throw std::runtime_error("没有可用的更新备份文件名");
-        std::ifstream input(p.temporary, std::ios::binary);
-        if (!input)
-            throw std::runtime_error("更新暂存文件不存在");
-        launcher::DataSha256 hash;
-        std::array<char, 65536> buffer{};
-        std::uint64_t count{};
-        while (input) {
-            input.read(buffer.data(), buffer.size());
-            const auto n = input.gcount();
-            if (n > 0) {
-                count += static_cast<std::uint64_t>(n);
-                if (count > p.manifest.size)
-                    throw std::runtime_error("更新暂存文件大小不匹配");
-                hash.Update(buffer.data(), static_cast<std::size_t>(n));
-            }
-        }
-        if (!input.eof() || !launcher::VerifiedPayload(p.manifest, count, hash.Finish()))
-            throw std::runtime_error("更新暂存文件校验失败");
-        input.close();
-        fs::rename(p.target, backup);
-        try {
-            fs::rename(p.temporary, p.target);
-        } catch (...) {
-            fs::rename(backup, p.target);
-            throw;
-        }
+        InstallVerifiedPlayer(p.target, p.current, p.temporary, p.manifest);
         bool scheduled = envHasNextLoad() && R_SUCCEEDED(envSetNextLoad(p.target.c_str(), p.target.c_str()));
         {
             std::lock_guard lock(p.mutex);
             p.state.phase = Phase::installed;
         }
-        return scheduled ? "" : "已安装，请从 hbmenu 手动重启";
+        return scheduled ? "" : "已安装，请退出并重新打开游戏";
     } catch (const std::exception &e) {
+        std::error_code ignored;
+        fs::remove(p.temporary, ignored);
         p.failure(e);
         return e.what();
     }
