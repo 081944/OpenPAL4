@@ -206,7 +206,7 @@ export class SteamTransfer {
     try {
       await auth.login(options, prompts);
       if (this.cancelled) throw new Error('已取消');
-      // 登录阶段结束（释放短时任务与登录通知），再启动覆盖下载+安装全程的长时保活与进度通知。
+      // 登录阶段结束（释放短时任务与登录通知），再启动覆盖下载阶段的 DATA_TRANSFER 长时保活与实况窗进度通知。
       await bg.endPhase();
       await bg.start();
 
@@ -237,8 +237,7 @@ export class SteamTransfer {
         }
       }
       if (this.cancelled) throw new Error('已取消');
-      // 切换到安装阶段：前台已合并申请 DATA_TRANSFER + TASK_KEEPING 时直接复用同一长时任务，
-      // 否则释放下载长时任务并尝试单独申请计算类长时任务；均不可用时降级短时任务。
+      // 切换到安装阶段：释放下载用的 DATA_TRANSFER 长时任务，本地解压/校验改用短时任务 +「请保持前台」提示。
       cm.close();
       this.cm = null;
       await bg.beginInstallPhase('仙剑四 Steam 资源安装', '正在安装 Steam 资源…', 0);

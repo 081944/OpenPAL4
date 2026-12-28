@@ -1,13 +1,15 @@
-// [PAL4_OHOS 路线] Steam 资源下载/安装全流程后台保活与通知栏进度条。
-// 前台一次性申请 MODE_TASK_KEEPING + SUBMODE_NORMAL_NOTIFICATION 长时任务
-// （需签名 ACL ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM），覆盖下载与本地安装全程，
-// 不消耗短时任务每日配额；进度统一由本应用自己的 downloadTemplate 通知（id=681821）
-// 显示并每 30 秒刷新，避免与系统长时任务通知同 id 发布造成通知中心重复渲染。
-// 长时任务不可用时降级为短时任务 requestSuspendDelay + 同一条进度通知。
+// [PAL4_OHOS 路线] Steam 资源下载/安装后台保活与通知栏进度条。
+// 下载阶段申请 MODE_DATA_TRANSFER + SUBMODE_LIVE_VIEW_NOTIFICATION 长时任务
+// （仅需普通权限 ohos.permission.KEEP_BACKGROUND_RUNNING，无需受限 ACL）。
+// DATA_TRANSFER 要求「10 分钟内必须更新进度」且进度通知必须是实况窗：
+// 必须用 startBackgroundRunning 返回的 notificationId、SlotType.LIVE_VIEW、
+// NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW(typeCode=8) + downloadTemplate 发布，
+// 否则系统判定进度未更新，整 10 分钟后取消长时任务（continuousTaskCancel detailed=12）。
+// 进入本地解压/校验安装阶段时主动释放 DATA_TRANSFER 长时任务，改用短时任务
+// requestSuspendDelay + 独立进度通知，并提示「请保持前台」。
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
-import notification from '@ohos.notification';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0000;
@@ -25,6 +27,7 @@ export class SteamBackground {
   private agent: WantAgent | null = null;
   private agentReady: boolean = false;
   private taskId: number = -1;
+  private continuousNotificationId: number = -1;
   private stopped: boolean = false;
   private fallback: boolean = false;
   private lastUpdateMs: number = 0;
@@ -38,10 +41,11 @@ export class SteamBackground {
     hilog.warn(DOMAIN, TAG, 'continuousTaskCancel id=%{public}d reason=%{public}d detailed=%{public}d',
       info.id, info.reason, info.detailedReason ?? -1);
     this.taskId = -1;
+    this.continuousNotificationId = -1;
     this.stopHeartbeat();
     this.fallback = true;
     this.suspendLost = true;
-    this.publishTemplate(this.currentTitle(), this.lastFileName, this.lastPercent);
+    this.publishTemplate(this.currentTitle(), this.lastFileName + '（后台传输已中断，请保持前台）', this.lastPercent);
   };
 
   private suspendId: number = -1;
@@ -190,29 +194,21 @@ export class SteamBackground {
     await this.publishTemplate(title, detail, percent);
   }
 
-  // 下载→安装切换：复用前台已申请的长时任务，只切换进度通知标题与文案。
-  // 后台禁止新申请长时任务（9800005 on background），因此全程不释放、不重申请。
+  // 下载→安装切换：DATA_TRANSFER 仅适用于后台传输，本地解压/校验前主动释放长时任务；
+  // 后台禁止重新申请长时任务（9800005 on background），安装阶段改用短时任务 + 前台提示。
   async beginInstallPhase(title: string, detail: string, percent: number = 0): Promise<void> {
     await this.endPhase();
+    await this.stopContinuousTask();
     this.phaseActive = true;
     this.phaseTitle = title;
-    this.phaseWarn = false;
+    this.phaseWarn = true;
     this.suspendTitle = title;
     this.suspendRenewals = 0;
     this.suspendLost = false;
     this.lastFileName = detail;
     this.lastPercent = percent;
-    if (this.taskId >= 0) {
-      hilog.info(DOMAIN, TAG, 'install phase reused taskId=%{public}d', this.taskId);
-      await this.ensureCancelListener();
-      this.startHeartbeat();
-    } else {
-      // 前台未拿到长时任务时降级为短时任务 + 前台提示。
-      this.phaseWarn = true;
-      this.requestSuspend(title);
-    }
-    const text: string = this.phaseWarn ? this.progressText(detail) + '（请保持前台）' : this.progressText(detail);
-    await this.publishTemplate(title, text, percent);
+    this.requestSuspend(title);
+    await this.publishTemplate(title, this.progressText(detail) + '（请保持前台）', percent);
   }
 
   updatePhase(detail: string, percent: number, force: boolean = false): void {
@@ -245,34 +241,35 @@ export class SteamBackground {
     this.stopped = false;
     await this.ensureAgent();
     try {
-      // 前台一次性申请 MODE_TASK_KEEPING 长时任务，覆盖下载 + 本地安装全程。
-      // 不再混入 MODE_DATA_TRANSFER：其 10 分钟通知计时器只认 notificationManager.publish，
-      // 而用长时任务通知 id 发布又会触发通知中心重复渲染两条进度条。
+      // 下载阶段申请 MODE_DATA_TRANSFER 长时任务（普通权限，无需 ACL），
+      // 配合 downloadTemplate 实况窗通知每 30 秒刷新进度，避免 10 分钟超时被系统取消。
       const request: backgroundTaskManager.ContinuousTaskRequest =
         new backgroundTaskManager.ContinuousTaskRequest();
-      request.backgroundTaskModes = [backgroundTaskManager.BackgroundTaskMode.MODE_TASK_KEEPING];
+      request.backgroundTaskModes = [backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER];
       request.backgroundTaskSubmodes = [
-        backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION
+        backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_LIVE_VIEW_NOTIFICATION
       ];
       if (this.agent !== null) request.wantAgent = this.agent;
       const supported: boolean = request.isModeSupported();
-      hilog.info(DOMAIN, TAG, 'MODE_TASK_KEEPING isModeSupported=%{public}d', supported ? 1 : 0);
-      if (!supported) throw new Error('MODE_TASK_KEEPING unsupported');
+      hilog.info(DOMAIN, TAG, 'MODE_DATA_TRANSFER isModeSupported=%{public}d', supported ? 1 : 0);
+      if (!supported) throw new Error('MODE_DATA_TRANSFER unsupported');
       const notice: backgroundTaskManager.ContinuousTaskNotification =
         await backgroundTaskManager.startBackgroundRunning(this.ctx, request);
       this.taskId = notice.continuousTaskId ?? -1;
+      this.continuousNotificationId = notice.notificationId ?? -1;
       this.fallback = false;
-      hilog.info(DOMAIN, TAG, 'keeping startBackgroundRunning ok taskId=%{public}d notificationId=%{public}d',
-        this.taskId, notice.notificationId);
+      hilog.info(DOMAIN, TAG, 'dataTransfer startBackgroundRunning ok taskId=%{public}d notificationId=%{public}d',
+        this.taskId, this.continuousNotificationId);
       await this.ensureCancelListener();
       this.startHeartbeat();
       await this.publishTemplate(TITLE, this.lastFileName, this.lastPercent < 0 ? 0 : this.lastPercent);
     } catch (e) {
-      hilog.error(DOMAIN, TAG, 'MODE_TASK_KEEPING start failed: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, TAG, 'MODE_DATA_TRANSFER start failed: %{public}s', JSON.stringify(e));
       this.taskId = -1;
       this.fallback = true;
       this.requestSuspend(TITLE);
-      await this.publishTemplate(TITLE, this.lastFileName, this.lastPercent < 0 ? 0 : this.lastPercent);
+      await this.publishTemplate(TITLE, this.lastFileName + '（请保持前台）',
+        this.lastPercent < 0 ? 0 : this.lastPercent);
     }
   }
 
@@ -290,18 +287,40 @@ export class SteamBackground {
         name: 'downloadTemplate',
         data: { title, fileName: text, progressValue: value }
       };
-      const content: notificationManager.NotificationContent = {
-        contentType: notification.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-        normal: { title, text }
-      };
-      const req: notificationManager.NotificationRequest = {
-        id: PROGRESS_NOTIFICATION_ID,
-        content,
-        template
-      };
+      let req: notificationManager.NotificationRequest;
+      if (this.taskId >= 0 && this.continuousNotificationId > 0) {
+        // DATA_TRANSFER 进度上报：必须用 startBackgroundRunning 返回的 notificationId
+        // 且通知类型为实况窗（typeCode=8 上传下载），系统才会重置 10 分钟进度计时器。
+        const live: notificationManager.NotificationSystemLiveViewContent = {
+          typeCode: 8,
+          title,
+          text
+        };
+        req = {
+          id: this.continuousNotificationId,
+          notificationSlotType: notificationManager.SlotType.LIVE_VIEW,
+          content: {
+            notificationContentType:
+              notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
+            systemLiveView: live
+          },
+          template
+        };
+      } else {
+        req = {
+          id: PROGRESS_NOTIFICATION_ID,
+          notificationSlotType: notificationManager.SlotType.OTHER_TYPES,
+          content: {
+            notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+            normal: { title, text }
+          },
+          template
+        };
+      }
       if (this.agent !== null) req.wantAgent = this.agent;
       await notificationManager.publish(req);
-      hilog.info(DOMAIN, TAG, 'downloadTemplate published title=%{public}s percent=%{public}d', title, value);
+      hilog.info(DOMAIN, TAG, 'downloadTemplate published id=%{public}d title=%{public}s percent=%{public}d',
+        req.id, title, value);
     } catch (e) {
       const msg: string = JSON.stringify(e);
       // 1600009：通知已被取消/停止，任务收尾时的并发发布属预期，不刷屏。
@@ -341,6 +360,28 @@ export class SteamBackground {
     this.publishTemplate(this.currentTitle(), this.progressText(fileName), value);
   }
 
+  private async stopContinuousTask(): Promise<void> {
+    this.stopHeartbeat();
+    if (this.taskId < 0) return;
+    const id: number = this.taskId;
+    const noticeId: number = this.continuousNotificationId;
+    this.taskId = -1;
+    this.continuousNotificationId = -1;
+    try {
+      await backgroundTaskManager.stopBackgroundRunning(this.ctx, id);
+      hilog.info(DOMAIN, TAG, 'stopBackgroundRunning ok taskId=%{public}d', id);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'stopBackgroundRunning failed: %{public}s', JSON.stringify(e));
+    }
+    if (noticeId > 0) {
+      try {
+        await notificationManager.cancel(noticeId);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'cancel continuous notice failed: %{public}s', JSON.stringify(e));
+      }
+    }
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopHeartbeat();
@@ -353,16 +394,7 @@ export class SteamBackground {
         hilog.warn(DOMAIN, TAG, 'off continuousTaskCancel failed: %{public}s', JSON.stringify(e));
       }
     }
-    if (this.taskId >= 0) {
-      const id: number = this.taskId;
-      this.taskId = -1;
-      try {
-        await backgroundTaskManager.stopBackgroundRunning(this.ctx, id);
-        hilog.info(DOMAIN, TAG, 'stopBackgroundRunning ok taskId=%{public}d', id);
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'stopBackgroundRunning failed: %{public}s', JSON.stringify(e));
-      }
-    }
+    await this.stopContinuousTask();
     if (this.fallback) {
       this.fallback = false;
       try {

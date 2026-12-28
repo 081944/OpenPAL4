@@ -6,7 +6,7 @@
 
 - 包名：`com.pal4.zhaowen`
 - 应用名：仙剑奇侠传四
-- 图标：仓库提供代码生成的可分发占位图标 `app_icon.png`（不含原版游戏图标）
+- 图标：取自 Steam 原版 `launch.exe` 内嵌的 32×32「仙剑」书法图标，放大为单张普通图标 `app_icon.png`（原件留档 `docs/pal4-win-icon-source.png`）
 - 目标架构：`arm64-v8a`，API 16（HarmonyOS NEXT / OpenHarmony）
 - 运行依赖：`libSDL3.so`（OHOS 已适配版，含 `provideArkTSObjects`）、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0`，均放在 `ohos-app/entry/libs/arm64-v8a/`
 
@@ -49,6 +49,35 @@ EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
 2. **File → Project Structure → Signing Configs**，勾选 Automatically generate signature，登录华为开发者账号完成自动签名。签名信息只写入本地 `ohos-app/build-profile.json5`，不入库。
 3. 构建：双击 `ohos-app\build.bat`，或运行 `powershell -File ohos-app\build.ps1 [-BuildMode release] [-UiDir <高清UI目录>]`。脚本会先用 `tools/portable/prepare_harmonyos_app.py` 准备配置、占位图标与 Steam 清单，再调用 hvigor；任一环节失败返回非零退出码，并校验 HAP 为本次新产物，不会把旧 HAP 报成新产物。输出在 `ohos-app/entry/build/default/outputs/default/`。
 4. 真机安装：`hdc install <hap路径>`；日志：`hdc shell hilog | grep PAL4/`。
+
+### 构建变体与后台保活权限（无需 ACL）
+
+Steam 直下不申请受限 ACL（`ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM` / `MODE_TASK_KEEPING`），改为两段式保活：
+
+1. **下载阶段**：`MODE_DATA_TRANSFER` + `SUBMODE_LIVE_VIEW_NOTIFICATION` 长时任务，只需普通权限 `ohos.permission.KEEP_BACKGROUND_RUNNING`；进度通过 `downloadTemplate` 实况窗通知每 30 秒刷新，满足 `DATA_TRANSFER`「10 分钟内必须更新进度」的要求。
+2. **解压/校验安装阶段**：主动释放 `DATA_TRANSFER` 长时任务，改用短时任务 `requestSuspendDelay` + 同一条进度通知，文案提示「请保持前台」。
+
+因此两份入库模板 `module.json5.pc.template`、`module.json5.mobile.template` **均不含 ACL 声明与 `taskKeeping`**，只保留 `KEEP_BACKGROUND_RUNNING` 与 `dataTransfer`。任意电脑用 DevEco 自动签名即可编译安装，不会再出现 `9568289 install failed due to grant request permissions failed`（该错误只在包内声明受限 ACL 而 Profile 未授权时触发）。
+
+`build.ps1` 仍保留 `-Target pc|mobile`（默认 `pc`）与 `-PrepareOnly`，按目标从模板生成 `entry/src/main/module.json5`（生成物不单独维护）；两变体当前权限声明一致，便于后续按设备扩展差异。
+
+构建命令：
+
+```powershell
+powershell -File ohos-app\build.ps1 -BuildMode release -Target pc       # 默认，PC/2in1 与手机/平板侧载
+powershell -File ohos-app\build.ps1 -BuildMode release -Target mobile   # 同上，预留手机/平板目标
+powershell -File ohos-app\build.ps1 -Target pc -PrepareOnly             # 仅切换 module.json5，不编译
+```
+
+> PowerShell 5.1 通过 `-File` 传开关参数时，`-PrepareOnly` 必须放在命令末尾；若系统 PATH 中没有 `python`，追加 `-Python <python.exe 路径>`。
+
+**在 DevEco Studio 图形界面编译时**：先执行 `build.ps1 -Target <pc|mobile> -PrepareOnly` 切换 `module.json5`，再点 Build/Run；若 IDE 已打开，需 File → Sync / Reload（必要时 Clean Project）以刷新 hvigor 的 `module.json` 缓存。
+
+**换电脑编译检查清单**：
+
+1. 首次在新机器上编译用 `-Target pc`，确认工具链正常；无需在 DevEco「ACL 权限配置」勾选任何受限权限；
+2. 覆盖安装尽量沿用同一份签名 Profile（`app-identifier` 与 `bundleName` 一致），否则覆盖安装失败且可能丢数据，需先备份沙盒内 Steam 资源；
+3. 不同电脑的 DevEco/OHOS Clang 版本差异曾导致 `-Wfloat-to-int-overflow` 与 `-Werror` 冲突、`.clang-tidy` 检查项不支持、`RUNTIME_DEPENDENCY_SET` 不支持；前两项已在 `entry/src/main/cpp/CMakeLists.txt` 与 `.clang-tidy` 中处理，仍遇到新工具链报错时先核对 SDK 版本（推荐 API 26.0.1 / compatible 6.1.1(24)）。
 
 > ⚠️ 用 DevEco Studio 自动签名后，`ohos-app/build-profile.json5` 会写入本机签名配置，提交前务必还原为不含签名的模板；`*.p12`/`*.cer`/`*.p7b`/`.sign/` 等签名材料同样不入库。
 
