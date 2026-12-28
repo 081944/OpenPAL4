@@ -50,21 +50,14 @@ void MoviePlayer::Pause(bool paused) {
 }
 
 void MoviePlayer::SetSpeed(double speed) {
+    if (speed <= 0.0 || speed == speed_) return;
     AdvanceClock();
     speed_ = speed;
-    std::lock_guard lock(audioMutex_);
-    if (audioStream_) SDL_FreeAudioStream(audioStream_);
-    audioStream_ = nullptr;
-    audioFlushed_ = false;
-    // Discard frames decoded at the previous speed so audio and video stay aligned.
-    std::lock_guard queueLock(queueMutex_);
-    for (auto& frame : queue_) {
-        if (frame.bytes.size() >= 65536 && bufferPool_.size() < kMaxQueuedFrames + 2)
-            bufferPool_.push_back(std::move(frame.bytes));
-    }
-    queue_.clear();
-    queuedBytes_ = 0;
-    queueCv_.notify_all();
+    // Frame timestamps are absolute media times, so playback speed only changes
+    // how fast the presentation clock advances. Keep decoded frames queued to
+    // avoid dropping audio/video on mid-movie speed changes; the existing
+    // SDL_AudioStream keeps its old input rate until drained, and QueueAudio()
+    // rebuilds it at the new rate once empty.
 }
 
 void MoviePlayer::DecodeLoop() {
@@ -80,9 +73,13 @@ void MoviePlayer::DecodeLoop() {
                 return;
             }
             std::unique_lock lock(queueMutex_);
+            // An empty queue must accept a single oversized frame, otherwise a
+            // 4K RGBA frame (~31.6 MiB) larger than kMaxQueuedBytes would leave
+            // the decoder waiting forever on a full-size cutscene.
             queueCv_.wait(lock, [&] {
-                return stopDecoder_ || (queue_.size() < kMaxQueuedFrames &&
-                                        queuedBytes_ + scratch.bytes.size() <= kMaxQueuedBytes);
+                return stopDecoder_ || queue_.empty() ||
+                       (queue_.size() < kMaxQueuedFrames &&
+                        queuedBytes_ + scratch.bytes.size() <= kMaxQueuedBytes);
             });
             if (stopDecoder_) return;
             queuedBytes_ += scratch.bytes.size();
@@ -152,10 +149,16 @@ void MoviePlayer::QueueAudio(const MovieFrame& frame) {
         mixerAttached_ = true;
     }
     std::lock_guard lock(audioMutex_);
-    if (!audioStream_) {
+    // Rebuild the resampler for the new speed only after the old stream has
+    // drained, so queued audio stays aligned and no decoded frames are lost.
+    if (!audioStream_ ||
+        (audioStreamSpeed_ != speed_ && SDL_AudioStreamAvailable(audioStream_) == 0)) {
+        if (audioStream_) SDL_FreeAudioStream(audioStream_);
         audioStream_ = SDL_NewAudioStream(AUDIO_S16SYS, 2, static_cast<int>(std::lround(frame.sample_rate * speed_)),
                                          AUDIO_S16SYS, 2, outputRate_);
         if (!audioStream_) throw std::runtime_error(SDL_GetError());
+        audioStreamSpeed_ = speed_;
+        audioFlushed_ = false;
     }
     if (SDL_AudioStreamPut(audioStream_, frame.bytes.data(), static_cast<int>(frame.bytes.size())) < 0)
         throw std::runtime_error(SDL_GetError());
@@ -210,7 +213,7 @@ void MoviePlayer::Poll(std::ostream& trace) {
                 bufferPool_.push_back(std::move(buffer));
             }
         }
-        ended = eof_ && position >= endTime_ && AudioDrained();
+        ended = eof_ && queue_.empty() && position >= endTime_ && AudioDrained();
     } catch (const std::exception& failure) {
         error = failure.what();
         ended = true;

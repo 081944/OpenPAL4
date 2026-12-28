@@ -46,6 +46,23 @@ interface PendingWrite {
   data: Uint8Array;
 }
 
+interface SlotPlan {
+  source: string;
+  target: string;
+  writes: PendingWrite[];
+  renamed: boolean;
+}
+
+interface GroupedSlot {
+  slot: string;
+  pair: PendingPair;
+}
+
+interface CommitEntry {
+  dest: string;
+  backup: string | null;
+}
+
 export class SaveManagerService {
   private saveDir: string;
 
@@ -183,8 +200,12 @@ export class SaveManagerService {
         else pair.png = fileEntries[i][1];
       }
 
-      // 成套校验 + 重名规划
-      const plan: PendingWrite[] = [];
+      // 成套校验 + 槽位预留：
+      // 先收集本批无需改名的目标槽位并预留，再为冲突项分配空闲槽位并立即占用，
+      // 保证同一批导入的多份存档落到互不重叠的槽位（PR #4 审查问题 03）。
+      const reserved = new Set<string>();
+      const direct: GroupedSlot[] = [];
+      const conflicting: GroupedSlot[] = [];
       const slots = Array.from(grouped.keys()).sort((a: string, b: string): number => Number(a) - Number(b));
       for (const slot of slots) {
         const pair = grouped.get(slot);
@@ -203,64 +224,117 @@ export class SaveManagerService {
           continue;
         }
         const conflict = (pair.dat !== null && existingDat) || (pair.png !== null && existingPng);
-        let target = slot;
-        if (conflict) {
-          if (policy === 'skip') {
-            report.skipped++;
-            report.warnings.push(`槽位 ${slot} 已存在，按「跳过」策略未导入`);
-            continue;
-          } else if (policy === 'overwrite') {
-            report.warnings.push(`槽位 ${slot} 已存在，按「覆盖」策略替换`);
-          } else {
-            const free = this.findFreeSlot();
-            if (free < 0) {
-              report.skipped++;
-              report.warnings.push(`槽位 ${slot} 已存在且无空闲槽位，已跳过`);
-              continue;
-            }
-            target = String(free);
-            report.renamed++;
-            report.warnings.push(`槽位 ${slot} 已存在 → 自动改名为槽位 ${target}`);
-          }
+        const groupedEntry: GroupedSlot = { slot: slot, pair: pair };
+        if (conflict) conflicting.push(groupedEntry);
+        else {
+          reserved.add(slot);
+          direct.push(groupedEntry);
         }
-        if (pair.dat !== null) plan.push({ to: target, ext: 'dat', data: pair.dat });
-        if (pair.png !== null) plan.push({ to: target, ext: 'png', data: pair.png });
-        // 自动改名时若只提供了半套，需把目标目录已有的另一半一并带到新槽位，保证成套
-        if (target !== slot) {
-          if (pair.dat !== null && pair.png === null && existingPng) {
-            const png = this.readPathBytes(this.saveDir + '/' + slot + '.png');
-            if (png !== null) plan.push({ to: target, ext: 'png', data: png });
-          }
-          if (pair.png !== null && pair.dat === null && existingDat) {
-            const dat = this.readPathBytes(this.saveDir + '/' + slot + '.dat');
-            if (dat !== null) plan.push({ to: target, ext: 'dat', data: dat });
-          }
-        }
-        report.done++;
       }
 
-      // 统一落盘
-      let failedSlots = 0;
-      for (let i = 0; i < plan.length; i++) {
-        const item = plan[i];
-        const dest = this.saveDir + '/' + item.to + '.' + item.ext;
-        const tmp = this.saveDir + '/.import_tmp_' + Date.now() + '_' + i;
-        if (!this.writeBytes(tmp, item.data)) {
-          report.warnings.push('写入失败：' + item.to + '.' + item.ext);
-          failedSlots++;
+      const plans: SlotPlan[] = [];
+      for (const item of direct) {
+        plans.push(this.buildSlotPlan(item.slot, item.slot, item.pair, false));
+      }
+      for (const item of conflicting) {
+        const slot = item.slot;
+        if (policy === 'skip') {
+          report.skipped++;
+          report.warnings.push(`槽位 ${slot} 已存在，按「跳过」策略未导入`);
           continue;
         }
-        try { fs.unlinkSync(dest); } catch (e) { /* 目标不存在 */ }
-        try {
-          fs.renameSync(tmp, dest);
-          hilog.info(DOMAIN, TAG, 'imported %{public}s', dest);
-        } catch (e) {
-          try { fs.unlinkSync(tmp); } catch (e2) { /* 忽略 */ }
-          report.warnings.push('归位失败：' + item.to + '.' + item.ext);
-          failedSlots++;
+        let target = slot;
+        let renamed = false;
+        if (policy === 'overwrite') {
+          report.warnings.push(`槽位 ${slot} 已存在，按「覆盖」策略替换`);
+        } else {
+          const free = this.findFreeSlot(reserved);
+          if (free < 0) {
+            report.skipped++;
+            report.warnings.push(`槽位 ${slot} 已存在且无空闲槽位，已跳过`);
+            continue;
+          }
+          target = String(free);
+          renamed = true;
+          reserved.add(target);
+          report.warnings.push(`槽位 ${slot} 已存在 → 自动改名为槽位 ${target}`);
         }
+        plans.push(this.buildSlotPlan(slot, target, item.pair, renamed));
       }
-      report.done = Math.max(0, report.done - failedSlots);
+
+      // 按槽位成套暂存、提交与回滚：先写齐整套临时文件，再备份旧档后归位；
+      // 任何一步失败都回滚本槽位已提交的文件，绝不先删旧档丢失已有存档。
+      const stageDir = tmpRoot + '/stage';
+      const backupDir = tmpRoot + '/backup';
+      this.ensureDir(stageDir);
+      this.ensureDir(backupDir);
+      for (const plan of plans) {
+        const staged: string[] = [];
+        let ready = plan.writes.length > 0;
+        for (let i = 0; i < plan.writes.length; i++) {
+          const tmp = stageDir + '/' + plan.target + '.' + plan.writes[i].ext + '.tmp' + i;
+          if (!this.writeBytes(tmp, plan.writes[i].data)) {
+            report.warnings.push('暂存失败：' + plan.target + '.' + plan.writes[i].ext);
+            ready = false;
+            break;
+          }
+          staged.push(tmp);
+        }
+        if (!ready) {
+          for (const tmp of staged) {
+            try { fs.unlinkSync(tmp); } catch (e) { /* 忽略 */ }
+          }
+          continue;
+        }
+        const committed: CommitEntry[] = [];
+        let slotFailed = false;
+        for (let i = 0; i < plan.writes.length; i++) {
+          const ext = plan.writes[i].ext;
+          const dest = this.saveDir + '/' + plan.target + '.' + ext;
+          const backup = backupDir + '/' + plan.target + '.' + ext;
+          let backedUp = false;
+          if (fs.accessSync(dest)) {
+            const old = this.readPathBytes(dest);
+            backedUp = old !== null && this.writeBytes(backup, old);
+            if (!backedUp) {
+              report.warnings.push('备份失败，已跳过槽位：' + plan.target);
+              slotFailed = true;
+              break;
+            }
+            try { fs.unlinkSync(dest); } catch (e) {
+              report.warnings.push('清理旧档失败：' + dest);
+              slotFailed = true;
+              break;
+            }
+          }
+          try {
+            fs.renameSync(staged[i], dest);
+          } catch (e) {
+            try { fs.unlinkSync(staged[i]); } catch (e2) { /* 忽略 */ }
+            report.warnings.push('归位失败：' + plan.target + '.' + ext);
+            slotFailed = true;
+            break;
+          }
+          const entry: CommitEntry = { dest: dest, backup: backedUp ? backup : null };
+          committed.push(entry);
+        }
+        if (slotFailed) {
+          for (let j = committed.length - 1; j >= 0; j--) {
+            const entry = committed[j];
+            try { fs.unlinkSync(entry.dest); } catch (e) { /* 忽略 */ }
+            if (entry.backup !== null) {
+              try { fs.renameSync(entry.backup, entry.dest); } catch (e) { /* 忽略 */ }
+            }
+          }
+          for (let i = committed.length; i < staged.length; i++) {
+            try { fs.unlinkSync(staged[i]); } catch (e) { /* 忽略 */ }
+          }
+          continue;
+        }
+        report.done++;
+        if (plan.renamed) report.renamed++;
+        hilog.info(DOMAIN, TAG, 'imported slot %{public}s -> %{public}s', plan.source, plan.target);
+      }
       const summary = report.done > 0
         ? `导入完成：${report.done} 个槽位${report.renamed > 0 ? `，自动改名 ${report.renamed} 个` : ''}，重启游戏后生效`
         : '导入未完成：没有可用的成套存档';
@@ -333,12 +407,32 @@ export class SaveManagerService {
     }
   }
 
-  private findFreeSlot(): number {
+  private findFreeSlot(reserved?: Set<string>): number {
     for (let i = 0; i <= MAX_SLOT; i++) {
+      const slot = String(i);
+      if (reserved !== undefined && reserved.has(slot)) continue;
       if (!fs.accessSync(this.saveDir + '/' + i + '.dat') &&
           !fs.accessSync(this.saveDir + '/' + i + '.png')) return i;
     }
     return -1;
+  }
+
+  private buildSlotPlan(slot: string, target: string, pair: PendingPair, renamed: boolean): SlotPlan {
+    const writes: PendingWrite[] = [];
+    if (pair.dat !== null) writes.push({ to: target, ext: 'dat', data: pair.dat });
+    if (pair.png !== null) writes.push({ to: target, ext: 'png', data: pair.png });
+    // 自动改名时若只提供了半套，把原槽位已有的另一半一并带到新槽位，保证成套
+    if (target !== slot) {
+      if (pair.dat !== null && pair.png === null && fs.accessSync(this.saveDir + '/' + slot + '.png')) {
+        const png = this.readPathBytes(this.saveDir + '/' + slot + '.png');
+        if (png !== null) writes.push({ to: target, ext: 'png', data: png });
+      }
+      if (pair.png !== null && pair.dat === null && fs.accessSync(this.saveDir + '/' + slot + '.dat')) {
+        const dat = this.readPathBytes(this.saveDir + '/' + slot + '.dat');
+        if (dat !== null) writes.push({ to: target, ext: 'dat', data: dat });
+      }
+    }
+    return { source: slot, target: target, writes: writes, renamed: renamed };
   }
 
   private collectFiles(dir: string, files: Map<string, Uint8Array>, depth: number): void {

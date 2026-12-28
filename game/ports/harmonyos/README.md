@@ -6,7 +6,7 @@
 
 - 包名：`com.pal4.zhaowen`
 - 应用名：仙剑奇侠传四
-- 图标：取自 Steam 原版 `launch.exe` 内嵌的 32×32「仙剑」书法图标，放大为单张普通图标 `app_icon.png`
+- 图标：仓库提供代码生成的可分发占位图标 `app_icon.png`（不含原版游戏图标）
 - 目标架构：`arm64-v8a`，API 16（HarmonyOS NEXT / OpenHarmony）
 - 运行依赖：`libSDL3.so`（OHOS 已适配版，含 `provideArkTSObjects`）、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0`，均放在 `ohos-app/entry/libs/arm64-v8a/`
 
@@ -43,20 +43,37 @@ EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
 
 ## 签名与构建
 
-1. 用 DevEco Studio 打开 `ohos-app/`（纯英文路径）。
-2. **File → Project Structure → Signing Configs**，勾选 Automatically generate signature，登录华为开发者账号完成自动签名。签名信息会写入 `ohos-app/build-profile.json5`；入库版本为不含签名的可用配置，以确保 DevEco 能识别鸿蒙工程。
-3. 构建：双击 `ohos-app\build.bat`，或在 DevEco 中直接 Run。输出在 `ohos-app/entry/build/default/outputs/default/`。
+工程已入库不含签名的 `ohos-app/build-profile.json5` 与 `ohos-app/entry/build-profile.json5`（后者已接入原生 CMake），并提供可分发的占位图标 `AppScope/resources/base/media/app_icon.png`（纯代码生成，非游戏资源）。干净目录可直接打开并构建：
+
+1. 用 DevEco Studio（API 16 / 5.0.4）打开 `ohos-app/`（纯英文路径）。
+2. **File → Project Structure → Signing Configs**，勾选 Automatically generate signature，登录华为开发者账号完成自动签名。签名信息只写入本地 `ohos-app/build-profile.json5`，不入库。
+3. 构建：双击 `ohos-app\build.bat`，或运行 `powershell -File ohos-app\build.ps1 [-BuildMode release] [-UiDir <高清UI目录>]`。脚本会先用 `tools/portable/prepare_harmonyos_app.py` 准备配置、占位图标与 Steam 清单，再调用 hvigor；任一环节失败返回非零退出码，并校验 HAP 为本次新产物，不会把旧 HAP 报成新产物。输出在 `ohos-app/entry/build/default/outputs/default/`。
 4. 真机安装：`hdc install <hap路径>`；日志：`hdc shell hilog | grep PAL4/`。
 
 > ⚠️ 用 DevEco Studio 自动签名后，`ohos-app/build-profile.json5` 会写入本机签名配置，提交前务必还原为不含签名的模板；`*.p12`/`*.cer`/`*.p7b`/`.sign/` 等签名材料同样不入库。
 
-### 鸿蒙电脑直接编译（无需宿主 `.exe`）
+### 原生依赖与 `PAL4_BUILDENV_ROOT`
 
-上游 PR 仅包含源码与文档，不随源码携带 `generated_shaders/` 中的编译期 SPIR-V 中间产物。构建时需在具备 `glslc` 与 `python3` 的宿主上设置 `-DPAL4_OHOS_REGENERATE_SHADERS=ON` 重新生成着色器与内嵌头文件，或使用 `gen_shaders_header.cmake` / `gen_shaders_header.py` 预先生成后再以 `PAL4_OHOS_GENERATED_SHADERS` 指定目录。
+PR 不携带任何预编译 `.so`/`.a` 或第三方源码树。`entry/src/main/cpp/CMakeLists.txt` 优先使用工程本地 `game/ports/harmonyos/thirdparty/prebuilt/`，缺失时回退到 `PAL4_BUILDENV_ROOT`（默认 `F:/BuildEnv`，可用环境变量或 `-DPAL4_BUILDENV_ROOT=<dir>` 覆盖）。所需目录结构：
 
-### 本地依赖快照
+| 依赖 | 版本 | 相对路径（相对于根目录） | 用途 |
+|---|---|---|---|
+| SDL3 (OHOS 适配版) | 3.2.x，含 `provideArkTSObjects` | `ThirdParty/OHOS_Prebuilt/Diablo/thirdparty-out/arm64-v8a/SDL3-shared/include` | ArkTS 输入桥 `pal4_input.cpp` 头文件 |
+| sdl2-compat | 2.0.x (OHOS arm64-v8a) | `ThirdParty/OHOS_Prebuilt/Diablo/thirdparty-out/arm64-v8a/sdl2compat`（含 `lib/cmake/SDL2`、`lib/libSDL2_mixer-2.0.so.0`、`include/SDL2`） | SDL2/Mixer 兼容层 |
+| FFmpeg | 6.x/7.x (OHOS arm64-v8a) | `ThirdParty/OHOS_Prebuilt/FFmpeg/thirdparty-out/arm64-v8a/openswd3e`（`lib/libav*.a`，`include/`） | Bink 过场解码 |
+| OpenAL Soft | `dc7d7054a5b4f3bec1dc23a42fd616a0847af948` 源码包 | `download/openpal4-deps/openal-soft-pinned.tar.gz` 与 `openal-soft-src/openal-soft-dc7d7054a5b4f3bec1dc23a42fd616a0847af948` | `AL_SOFT_loopback` 音频桥 |
+| FreeType | `VER-2-13-3` 源码 | `download/openpal4-deps/freetype-src/freetype-VER-2-13-3` | 字体渲染 |
 
-PR 不携带预编译 `.so`/`.a` 与第三方源码树。`entry/src/main/cpp/CMakeLists.txt` 支持通过 `-DPAL4_BUILDENV_ROOT=...` 指向本地 OHOS 依赖目录（SDL3、FFmpeg、OpenAL、FreeType 等），构建前需自行准备对应依赖。
+运行时还需将 `libSDL3.so`、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0` 放入 `ohos-app/entry/libs/arm64-v8a/`。以上依赖均为平台第三方库，从各项目官方发布页获取并按上述目录摆放，不在本仓库分发。
+
+### 着色器与高清 UI 清单生成
+
+- **着色器**：仓库不提供 `generated_shaders/` 编译期中间产物。CMake 默认 `PAL4_OHOS_REGENERATE_SHADERS=AUTO`：若存在 `${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h` 则直接复用，否则自动调用 `glslc --target-env=vulkan1.1` 与 `python3 gen_shaders_header.py` 生成 5 个内嵌 SPIR-V 头文件。鸿蒙电脑无宿主 `.exe` 时，可先在具备 Vulkan SDK（`glslc`）与 Python 3 的机器上执行：
+  ```
+  python tools/portable/stage_harmonyos_steam.py --prepared <高清UI目录>
+  ```
+  或在 CMake 中传 `-DPAL4_OHOS_REGENERATE_SHADERS=ON -DPAL4_GLSLC=<glslc路径> -DPython3_EXECUTABLE=<python路径>`。
+- **高清 UI 清单**：`tools/portable/stage_harmonyos_steam.py` 复用主线 `stage_android_steam.py` 的清单逻辑，将 `cpks.txt`、`ui.tsv`、`hd-ui.json` 写入 `entry/src/main/resources/rawfile/steam/` 并校验 `indexSha256`；**不把 `ui.zip` 打包进 HAP**。运行时 `SteamInstaller.ets` 按 `hd-ui.json` 检查已有资源，需要下载时优先 Gitee，失败回退 GitHub Releases，按随包清单校验版本、大小和 SHA-256；校验失败保留原资源且不写就绪标记。导入完整 `PAL4.pal4data` 仍可离线启动。
 
 ### 资源导入与文件名后缀
 

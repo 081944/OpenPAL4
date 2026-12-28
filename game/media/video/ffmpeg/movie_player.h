@@ -51,6 +51,7 @@ private:
     std::optional<MovieFrame> image_;
     std::mutex audioMutex_;
     SDL_AudioStream* audioStream_ = nullptr;
+    double audioStreamSpeed_ = 1.0;
     int outputRate_ = 0;
     bool mixerOwned_ = false;
     bool mixerAttached_ = false;

@@ -1,15 +1,16 @@
 // Verified installation of Steam depot files and HD UI into the HarmonyOS sandbox.
-// Mirrors Android SteamPackage.kt: 85 CPK SHA-256 allowlist, ui.tsv/ui.zip,
-// staged publication and slot-wise cloud save import. All I/O is async chunked
+// Mirrors Android SteamPackage.kt: 85 CPK SHA-256 allowlist, pinned ui.tsv/hd-ui.json
+// with independent HD UI download, staged publication and slot-wise cloud save import.
+// All I/O is async chunked
 // to avoid ArkUI main-thread XCollie timeouts on multi-gigabyte transfers.
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import steamCodec from 'libsteam_codec.so';
-import { hexOf, readLeUint32, utf8Decode } from './SteamProto';
+import { hexOf, utf8Decode } from './SteamProto';
 import { ensureDir, exists, fileSize, removePath, removeTree, yieldToEventLoop } from './SteamFiles';
 import { SteamFileEntry } from './SteamDepot';
+import { HdUiItem, parseUiIndex, prepareHdUi } from './HdUiResources';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'PAL4/SteamInstall';
@@ -38,13 +39,6 @@ export interface SteamInstallResult {
   skippedSlots: number;
   installedFiles: number;
   reusedFiles: number;
-}
-
-interface UiItem {
-  size: number;
-  sha256: string;
-  crc: number;
-  name: string;
 }
 
 interface SourceItem {
@@ -182,81 +176,6 @@ function parseCpks(text: string): Map<string, string> {
   return result;
 }
 
-function parseUiIndex(text: string): UiItem[] {
-  const items: UiItem[] = [];
-  const names = new Set<string>();
-  for (const line of text.split('\n')) {
-    if (line.length === 0) continue;
-    const parts = line.split('\t');
-    assert(parts.length === 4 && /^(0|[1-9][0-9]*)$/.test(parts[0]) &&
-      /^[0-9a-f]{64}$/.test(parts[1]) && /^(0|[1-9][0-9]*)$/.test(parts[2]),
-      'Steam UI 清单无效');
-    const size = Number(parts[0]);
-    const crc = Number(parts[2]);
-    assert(Number.isSafeInteger(size) && Number.isSafeInteger(crc) &&
-      size > 0 && size <= 32 * 1024 * 1024 && crc <= 0xffffffff &&
-      parts[3].length > 0 && !parts[3].startsWith('/') && !parts[3].includes('\\') &&
-      parts[3].split('/').every((p) => p.length > 0 && p !== '.' && p !== '..') &&
-      !names.has(parts[3].toLowerCase()), 'Steam UI 路径或大小无效：' + parts[3]);
-    names.add(parts[3].toLowerCase());
-    items.push({ size, sha256: parts[1], crc, name: parts[3] });
-  }
-  assert(items.length > 0, 'Steam UI 清单为空');
-  return items;
-}
-
-async function installUiArchive(ctx: common.UIAbilityContext, stageDir: string,
-  items: UiItem[], onProgress: InstallProgress, doneBase: number, totalWork: number): Promise<void> {
-  // [PAL4_OHOS 修复] getRawFdSync 返回的 fd 与 fs.read(offset) 在真机上的偏移基准不一致，
-  // 导致首个 ZIP local header 校验失败（Steam UI 归档结构损坏：battle_layout.rcss）。
-  // 改用 cpks.txt/ui.tsv 已验证可用的 getRawFileContentSync 一次性读入后纯内存解析。
-  const zip = ctx.resourceManager.getRawFileContentSync('steam/ui.zip');
-  const uiStage = stageDir + '/' + UI_PREFIX;
-  ensureDir(uiStage);
-  let pos = 0;
-  let done = doneBase;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (pos + 30 > zip.length || readLeUint32(zip, pos) !== 0x04034b50) {
-      throw new Error('Steam UI 归档结构损坏：' + item.name +
-        ' pos=' + pos + ' magic=' + hexOf(zip.slice(pos, pos + 4)));
-    }
-    const method = new DataView(zip.buffer, zip.byteOffset + pos + 8, 2).getUint16(0, true);
-    const compressed = readLeUint32(zip, pos + 18);
-    const nameLen = new DataView(zip.buffer, zip.byteOffset + pos + 26, 2).getUint16(0, true);
-    const extraLen = new DataView(zip.buffer, zip.byteOffset + pos + 28, 2).getUint16(0, true);
-    const start = pos + 30 + nameLen + extraLen;
-    assert(method === 8 && compressed > 0 && start + compressed <= zip.length,
-      'Steam UI 压缩条目无效：' + item.name);
-    assert(decodeUtf8(zip.slice(pos + 30, pos + 30 + nameLen)) === item.name,
-      'Steam UI 清单与归档不符：' + item.name);
-    const plain = new Uint8Array(steamCodec.rawInflate(item.size, zip.slice(start, start + compressed)));
-    assert(plain.length === item.size &&
-      hexOf(sha256Bytes(plain)) === item.sha256 &&
-      (steamCodec.crc32(plain) >>> 0) === (item.crc >>> 0),
-      'Steam UI 文件校验失败：' + item.name);
-    // [PAL4_OHOS 修复] ui.tsv 条目带子目录（如 buttons/disabled.tga、sprites/...），
-    // 写入前必须创建对应父目录，否则第三个文件就会因 buttons/ 不存在报 ENOENT。
-    const dest = uiStage + item.name;
-    ensureDir(parentOf(dest));
-    await writeNewFile(dest, plain);
-    pos = start + compressed;
-    done += item.size;
-    if (i % 16 === 0 || i === items.length - 1) {
-      onProgress('install-ui', done, totalWork, '已校验并写入高清界面 ' + (i + 1) + ' / ' + items.length);
-    }
-    if (i % 16 === 0) await yieldToEventLoop();
-  }
-  // ui.zip is a standard ZIP: after the last local entry comes the central directory.
-  assert(readLeUint32(zip, pos) === 0x02014b50, 'Steam UI 归档含未列入清单的文件');
-}
-
-function sha256Bytes(data: Uint8Array): Uint8Array {
-  const md = cryptoFramework.createMd('SHA256');
-  md.updateSync({ data: data });
-  return new Uint8Array(md.digestSync().data);
-}
-
 async function verifyInstalledSource(path: string, size: number, expectedSha1?: string,
   expectedSha256?: string): Promise<boolean> {
   if (!exists(path) || fileSize(path) !== size) return false;
@@ -278,7 +197,7 @@ async function verifyInstalledSource(path: string, size: number, expectedSha1?: 
   }
 }
 
-/** Installs verified Steam depot files and bundled HD UI into filesDir. */
+/** Installs verified Steam depot files and independent HD UI release into filesDir. */
 export async function installSteamGames(options: SteamInstallOptions): Promise<SteamInstallResult> {
   const ctx: common.UIAbilityContext = options.ctx;
   const filesDir: string = options.filesDir;
@@ -286,7 +205,7 @@ export async function installSteamGames(options: SteamInstallOptions): Promise<S
   const sources: Map<string, SteamFileEntry> = options.sources;
   const onProgress: InstallProgress = options.onProgress;
   const cpks = parseCpks(readRawFile(ctx, 'steam/cpks.txt'));
-  const ui = parseUiIndex(readRawFile(ctx, 'steam/ui.tsv'));
+  const uiIndex: HdUiItem[] = parseUiIndex(readRawFile(ctx, 'steam/ui.tsv'));
   assert(sources.size > 0, 'Steam 资源清单为空');
 
   const stageDir = filesDir + '/' + STAGE_NAME;
@@ -297,7 +216,7 @@ export async function installSteamGames(options: SteamInstallOptions): Promise<S
   try {
     const selected: SourceItem[] = [];
     const seenCpks = new Set<string>();
-    const uiSize = ui.reduce((s, x) => s + x.size, 0);
+    const uiSize = uiIndex.reduce((s: number, x: HdUiItem) => s + x.size, 0);
     let gameBytes = 0;
     for (const entry of sources.values()) {
       assert(entry.path.startsWith('gamedata/'), 'Steam 资源路径无效：' + entry.path);
@@ -346,7 +265,10 @@ export async function installSteamGames(options: SteamInstallOptions): Promise<S
           '已校验游戏资源 ' + index + ' / ' + selected.length + '（复用 ' + reusedFiles + '）');
       }
     }
-    await installUiArchive(ctx, stageDir, ui, onProgress, done, totalWork);
+    // 高清 UI 不打包进 HAP：复用已校验资源，否则从 Gitee/GitHub 独立发布源下载并逐项校验
+    const uiResult = await prepareHdUi(ctx, filesDir, stageDir, (uiDone: number, uiTotal: number) => {
+      onProgress('install-ui', uiDone, uiTotal, '正在准备高清界面…');
+    });
 
     // 阶段二：全部校验通过后一次性就位（同文件系统 renameSync，零数据拷贝）。
     // 不再复制 3.1GB 到 .steam-install-stage，避免多写一遍造成闪存碎片与场景加载卡顿。
@@ -361,14 +283,16 @@ export async function installSteamGames(options: SteamInstallOptions): Promise<S
       published++;
       if (published % 64 === 0) await yieldToEventLoop();
     }
-    const uiStage = stageDir + '/' + UI_PREFIX;
-    for (const item of ui) {
-      const target = filesDir + '/' + UI_PREFIX + item.name;
-      ensureDir(parentOf(target));
-      if (exists(target)) removePath(target);
-      fs.renameSync(uiStage + item.name, target);
-      published++;
-      if (published % 128 === 0) await yieldToEventLoop();
+    if (!uiResult.installed) {
+      const uiStage = stageDir + '/' + UI_PREFIX;
+      for (const item of uiResult.items) {
+        const target = filesDir + '/' + UI_PREFIX + item.name;
+        ensureDir(parentOf(target));
+        if (exists(target)) removePath(target);
+        fs.renameSync(uiStage + item.name, target);
+        published++;
+        if (published % 128 === 0) await yieldToEventLoop();
+      }
     }
     hilog.info(DOMAIN, TAG, 'publish complete files=%{public}d', published);
     // [PAL4_OHOS 防护] 落盘后轻量抽查所有 CPK 的 RST 魔数（0x1a545352 = "RST\x1a"），
@@ -387,9 +311,10 @@ export async function installSteamGames(options: SteamInstallOptions): Promise<S
       }
     }
     writeReadyMarker(filesDir);
-    onProgress('publish', selected.length + ui.length, selected.length + ui.length, '游戏资源已就位');
+    onProgress('publish', selected.length + uiResult.items.length,
+      selected.length + uiResult.items.length, '游戏资源已就位');
     hilog.info(DOMAIN, TAG, 'installed=%{public}d reused=%{public}d ui=%{public}d',
-      installedFiles, reusedFiles, ui.length);
+      installedFiles, reusedFiles, uiResult.items.length);
     return { savedSlots: 0, skippedSlots: 0, installedFiles, reusedFiles };
   } finally {
     removeTree(stageDir);

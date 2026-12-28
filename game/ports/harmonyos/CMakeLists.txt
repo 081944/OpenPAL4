@@ -41,17 +41,37 @@ pal4_add_vulkan_player_platform()
 include("${PAL4_ROOT}/app/sdl/global_state.cmake")
 include("${PAL4_ROOT}/app/sdl/vulkan_player.cmake")
 
-# [PAL4_OHOS 路线] 内嵌 SPIR-V 运行时着色器：默认直接复制随源码携带的
-# generated_shaders/ 预生成产物，使鸿蒙电脑无需 glslc.exe / python3.exe 即可编译。
-# 仅在 -DPAL4_OHOS_REGENERATE_SHADERS=ON 且具备宿主工具时才走重新生成流程。
+# [PAL4_OHOS 路线] 内嵌 SPIR-V 运行时着色器：优先复制本地 generated_shaders/
+# 预生成产物；缺失时（AUTO）自动调用 glslc + python3 生成，无需手动改参数。
+# 可用 -DPAL4_OHOS_REGENERATE_SHADERS=OFF/ON/AUTO 覆盖，或
+# -DPAL4_OHOS_GENERATED_SHADERS=<dir> 指定预生成头文件目录。
 if(NOT DEFINED PAL4_OHOS_GENERATED_SHADERS)
     set(PAL4_OHOS_GENERATED_SHADERS "${CMAKE_CURRENT_LIST_DIR}/generated_shaders")
 endif()
 if(NOT DEFINED PAL4_OHOS_REGENERATE_SHADERS)
-    set(PAL4_OHOS_REGENERATE_SHADERS OFF)
+    set(PAL4_OHOS_REGENERATE_SHADERS AUTO)
 endif()
 set(PAL4_SHADER_HEADER "${CMAKE_CURRENT_BINARY_DIR}/ohos_shaders.h")
-if(PAL4_OHOS_REGENERATE_SHADERS)
+set(PAL4_HAVE_PREBUILT_SHADERS OFF)
+if(EXISTS "${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h")
+    set(PAL4_HAVE_PREBUILT_SHADERS ON)
+endif()
+if(NOT PAL4_HAVE_PREBUILT_SHADERS AND PAL4_OHOS_REGENERATE_SHADERS STREQUAL "OFF")
+    message(FATAL_ERROR
+        "Missing HarmonyOS shader header: ${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h\n"
+        "Install glslc and python3, or pass -DPAL4_OHOS_REGENERATE_SHADERS=AUTO / ON "
+        "(see game/ports/harmonyos/README.md).")
+endif()
+if(PAL4_OHOS_REGENERATE_SHADERS STREQUAL "ON" OR
+   (PAL4_OHOS_REGENERATE_SHADERS STREQUAL "AUTO" AND NOT PAL4_HAVE_PREBUILT_SHADERS))
+    find_program(PAL4_GLSLC NAMES glslc glslc.exe)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(NOT PAL4_GLSLC OR NOT Python3_Interpreter_FOUND)
+        message(FATAL_ERROR
+            "HarmonyOS shaders are missing and glslc/python3 were not found.\n"
+            "Install glslc (Vulkan SDK) and python3, or place ohos_shaders.h in "
+            "${PAL4_OHOS_GENERATED_SHADERS} (see README.md).")
+    endif()
     set(PAL4_SHADER_SRC "${PAL4_ROOT}/render/vulkan")
     set(PAL4_SHADER_BIN "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${PAL4_SHADER_BIN}")

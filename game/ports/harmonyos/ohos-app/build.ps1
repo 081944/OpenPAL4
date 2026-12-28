@@ -1,22 +1,31 @@
-# 构建 OpenPAL4 鸿蒙 HAP（前台运行，脚本结束即退出）
+# 构建 OpenPAL4 鸿蒙 HAP（前台运行，脚本结束即退出；任何失败返回非零退出码）
 # hvigor 的 PackageHap 会 spawn java，必须原生设置 JAVA_HOME 指向 DevEco 自带 JBR。
-# 本脚本不修改 build-profile.json5：签名由用户在 DevEco Studio 中完成。
+# 本脚本不写入签名信息：签名由用户在 DevEco Studio 中完成。
 # 用法：
-#   build.ps1                 # debug 构建（DevEco 默认，-O0 -g）
-#   build.ps1 -BuildMode release   # release 构建（CMake Release 优化，性能验证用）
+#   build.ps1                              # debug 构建（DevEco 默认，-O0 -g）
+#   build.ps1 -BuildMode release            # release 构建（CMake Release 优化）
+#   build.ps1 -UiDir "F:\pal4_harmony\ui"   # 同时从准备好的高清 UI 目录生成 ui.tsv 清单
 
 param(
     [ValidateSet("debug", "release")]
-    [string]$BuildMode = "debug"
+    [string]$BuildMode = "debug",
+    [string]$UiDir = "",
+    [string]$Python = ""
 )
 
 $ErrorActionPreference = "Continue"
+$started = Get-Date
+function Fail([string]$message) {
+    Write-Host "ERROR: $message" -ForegroundColor Red
+    exit 1
+}
+
 $DEVECO_HOME = @(
     $env:DEVECO_HOME,
     "C:\Program Files\Huawei\DevEco Studio",
     "D:\Program Files\Huawei\DevEco Studio"
 ) | Where-Object { $_ -and (Test-Path (Join-Path $_ "tools\hvigor\bin\hvigorw.bat")) } | Select-Object -First 1
-if (-not $DEVECO_HOME) { Write-Host "ERROR: DevEco Studio not found" -ForegroundColor Red; exit 1 }
+if (-not $DEVECO_HOME) { Fail "DevEco Studio not found" }
 
 $env:DEVECO_HOME = $DEVECO_HOME
 $env:DEVECO_SDK_HOME = "$DEVECO_HOME\sdk"
@@ -25,18 +34,41 @@ $env:PATH = "$DEVECO_HOME\tools\node;$DEVECO_HOME\tools\hvigor\bin;$env:JAVA_HOM
 
 Set-Location $PSScriptRoot
 
+$PYTHON = $Python
+if (-not $PYTHON) {
+    $PYTHON = @(
+        $env:PYTHON,
+        (Get-Command python -ErrorAction SilentlyContinue).Source,
+        (Get-Command python3 -ErrorAction SilentlyContinue).Source,
+        "F:\BuildEnv\Python\python.exe"
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+if (-not $PYTHON) { Fail "python is required to prepare project configs and Steam indexes (pass -Python <path>)" }
+$PREPARE = Join-Path $PSScriptRoot "..\..\..\..\tools\portable\prepare_harmonyos_app.py"
+if (-not (Test-Path $PREPARE)) { Fail "missing prepare script: $PREPARE" }
+if ($UiDir) {
+    & $PYTHON $PREPARE --ui-dir $UiDir
+} else {
+    & $PYTHON $PREPARE
+}
+if ($LASTEXITCODE -ne 0) { Fail "project preparation failed with exit code $LASTEXITCODE" }
+
 & "$DEVECO_HOME\tools\hvigor\bin\hvigorw.bat" --stop-daemon 2>&1 | Out-Null
 
 Write-Host "==> Building OpenPAL4 HarmonyOS HAP in $PSScriptRoot (buildMode=$BuildMode)"
 & "$DEVECO_HOME\tools\hvigor\bin\hvigorw.bat" --mode module -p module=entry@default -p buildMode=$BuildMode assembleHap --watch false --analyze=normal 2>&1
+$buildCode = $LASTEXITCODE
+
+& "$DEVECO_HOME\tools\hvigor\bin\hvigorw.bat" --stop-daemon 2>&1 | Out-Null
+if ($buildCode -ne 0) { Fail "hvigor assembleHap failed with exit code $buildCode" }
 
 $OUT_DIR = Join-Path $PSScriptRoot "entry\build\default\outputs\default"
 $HAP = Join-Path $OUT_DIR "entry-default-signed.hap"
 if (-not (Test-Path $HAP)) { $HAP = Join-Path $OUT_DIR "entry-default-unsigned.hap" }
-if (Test-Path $HAP) {
-    Write-Host "==> HAP ready: $HAP ($((Get-Item $HAP).Length) bytes)" -ForegroundColor Green
-} else {
-    Write-Host "ERROR: HAP not found in $OUT_DIR" -ForegroundColor Red
+if (-not (Test-Path $HAP)) { Fail "HAP not found in $OUT_DIR" }
+$artifact = Get-Item $HAP
+if ($artifact.LastWriteTime -lt $started.AddSeconds(-1)) {
+    Fail "HAP is stale (not produced by this build): $HAP"
 }
-
-& "$DEVECO_HOME\tools\hvigor\bin\hvigorw.bat" --stop-daemon 2>&1 | Out-Null
+Write-Host "==> HAP ready: $HAP ($($artifact.Length) bytes)" -ForegroundColor Green
+exit 0
