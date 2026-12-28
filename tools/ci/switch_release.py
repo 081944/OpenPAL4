@@ -55,7 +55,8 @@ def validate(directory, expected, notes):
     aset, = struct.unpack_from("<I", data, 24)
     offset, size = struct.unpack_from("<QQ", data, aset + 40)
     romfs = data[aset + offset:aset + offset + size]
-    for root in ("TrustAsia_TLS_RSA_Root_CA.pem", "ISRG_Root_X2.pem"):
+    for root in ("TrustAsia_TLS_RSA_Root_CA.pem", "ISRG_Root_X2.pem",
+                 "DigiCert_Global_Root_G2.pem", "ISRG_Root_X1.pem"):
         pem = (SWITCH / "certs" / root).read_text(encoding="ascii").encode()
         if root.encode() not in romfs or pem not in romfs:
             raise ValueError("Missing or mismatched RomFS CA: " + root)

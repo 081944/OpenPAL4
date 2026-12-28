@@ -32,6 +32,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/ports/ios/tests/test_pad_contract.py")
     add_test(NAME launcher_layers COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launcher_layers.py")
+    add_test(NAME launcher_generated_sources COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/update/generate_sources.py" --check)
     add_test(NAME launcher_generated_ui COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/generate.py" --check)
     add_test(NAME launcher_home_layout COMMAND "${Python3_EXECUTABLE}" -B

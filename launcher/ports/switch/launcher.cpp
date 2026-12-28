@@ -24,8 +24,8 @@
 #include <string>
 #include <thread>
 
-#ifndef PAL4_SWITCH_UPDATE_REPO
-#define PAL4_SWITCH_UPDATE_REPO ""
+#ifndef PAL4_SWITCH_UPDATES
+#define PAL4_SWITCH_UPDATES 0
 #endif
 
 namespace pal4::switch_game {
@@ -127,7 +127,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
     // may check releases, but must not overwrite an unrelated installation.
     const std::string actual = executable ? executable : "";
     launcher::Flow flow;
-    switch_update::Client updater(PAL4_SWITCH_UPDATE_REPO, PAL4_SWITCH_VERSION,
+    switch_update::Client updater(PAL4_SWITCH_VERSION,
                                   actual == playerPath ? actual : std::string{});
     Worker worker;
     bool checking = false, downloading = false;
@@ -152,7 +152,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
     padUpdate(&pad);
     bool presented = false;
     auto check = [&] {
-        if (!network || !*PAL4_SWITCH_UPDATE_REPO)
+        if (!network || !PAL4_SWITCH_UPDATES)
             status = "网络不可用或更新仓库未配置";
         else if (flow.BeginCheck()) {
             checking = updater.startCheck();
@@ -241,7 +241,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
             else if (applied && !deferred && page != Page::crash)
                 status = !snap.error.empty()
                              ? snap.error
-                             : (snap.updateAvailable ? "发现新版本，可查看更新说明" : "已是最新版本");
+                             : (snap.updateAvailable ? "发现新版本，可查看更新说明" : "已是最新版本 · " + snap.source);
         } else if (downloading) {
             flow.ReportProgress(snap.received, snap.total);
             if (snap.phase == switch_update::Phase::ready_to_install) {
@@ -419,7 +419,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
             presented = true;
             std::ofstream("sdmc:/switch/pal4-vulkan/boot.log", std::ios::app)
                 << "Chinese launcher " PAL4_SWITCH_VERSION " presented; Core " PAL4_CORE_VERSION "; path=" << actual << '\n';
-            if (settings.AutoUpdate() && network && *PAL4_SWITCH_UPDATE_REPO) check();
+            if (settings.AutoUpdate() && network && PAL4_SWITCH_UPDATES) check();
         }
         svcSleepThread(33000000);
     }

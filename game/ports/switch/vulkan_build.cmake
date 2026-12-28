@@ -57,14 +57,11 @@ function(pal4_add_switch_vulkan_game)
     if(version_length GREATER 15)
         message(FATAL_ERROR "Switch port version does not fit the NACP display version")
     endif()
-    set(PAL4_SWITCH_UPDATE_REPO "betesla/OpenPAL4" CACHE STRING "Gitee owner/repo for Switch update releases")
-    if(PAL4_SWITCH_UPDATE_REPO AND NOT PAL4_SWITCH_UPDATE_REPO MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-        message(FATAL_ERROR "PAL4_SWITCH_UPDATE_REPO must be a Gitee owner/repo slug")
-    endif()
+    option(PAL4_SWITCH_UPDATES "Enable online Switch player updates" ON)
     target_compile_definitions(pal4_switch_vulkan_game PRIVATE PAL4_TEST_VERSION="switch-vulkan"
         PAL4_FEEDBACK_VERSION="${switch_game_version}"
         PAL4_SWITCH_VERSION="${switch_game_version}"
-        PAL4_SWITCH_UPDATE_REPO="${PAL4_SWITCH_UPDATE_REPO}")
+        PAL4_SWITCH_UPDATES=$<BOOL:${PAL4_SWITCH_UPDATES}>)
     get_target_property(shader_dir pal4-vulkan-atomic-shaders BINARY_DIR)
     set(shader_files
         "${shader_dir}/atomic_basic.vert.spv"
@@ -76,6 +73,8 @@ function(pal4_add_switch_vulkan_game)
     set(romfs "${shader_dir}/romfs")
     set(tls_roots
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/TrustAsia_TLS_RSA_Root_CA.pem"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/DigiCert_Global_Root_G2.pem"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/ISRG_Root_X1.pem"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/ISRG_Root_X2.pem")
     set(nacp "${shader_dir}/pal4_vulkan.nacp")
     set(nro "${shader_dir}/pal4_vulkan.nro")

@@ -23,18 +23,6 @@
 namespace pal4::switch_update {
 namespace {
 namespace fs = std::filesystem;
-bool Segment(std::string_view s) {
-    return !s.empty() && s.size() <= 100 && s.find("..") == s.npos &&
-           std::all_of(s.begin(), s.end(), [](unsigned char c) {
-               return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
-                      c == '-' || c == '.';
-           });
-}
-bool Repo(std::string_view s) {
-    const auto pos = s.find('/');
-    return pos != s.npos && s.find('/', pos + 1) == s.npos && Segment(s.substr(0, pos)) &&
-           Segment(s.substr(pos + 1));
-}
 struct Transfer {
     std::string text;
     FILE *file{};
@@ -63,14 +51,14 @@ size_t Write(char *ptr, size_t size, size_t count, void *opaque) {
         t.progress(t.count);
     return n;
 }
-void Fetch(std::string url, const std::string &repo, const std::string &tag, const std::string &file,
+void Fetch(std::string url, size_t source, const std::string &tag, const std::string &file,
            bool index, Transfer &transfer) {
     if (!switch_https::Initialize())
         throw std::runtime_error("HTTPS 初始化失败");
     for (unsigned redirects = 0; redirects <= 3; ++redirects) {
         if (transfer.cancelled && transfer.cancelled->load())
             throw std::runtime_error("已取消请求");
-        if (!urls::Trusted(url, repo, tag, file, index))
+        if (!urls::Trusted(url, source, tag, file, index))
             throw std::runtime_error("更新地址不受信任");
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> c(curl_easy_init(), curl_easy_cleanup);
         if (!c)
@@ -79,7 +67,7 @@ void Fetch(std::string url, const std::string &repo, const std::string &tag, con
         curl_easy_setopt(c.get(), CURLOPT_PROTOCOLS, long(CURLPROTO_HTTPS));
         curl_easy_setopt(c.get(), CURLOPT_FOLLOWLOCATION, 0L);
         curl_easy_setopt(c.get(), CURLOPT_PROXY, "");
-        if (!switch_https::Configure(c.get(), switch_https::Service::updates))
+        if (!switch_https::Configure(c.get(), switch_https::Service::updates, url))
             throw std::runtime_error("无法配置更新服务证书");
         curl_easy_setopt(c.get(), CURLOPT_CONNECTTIMEOUT, 5L);
         curl_easy_setopt(c.get(), CURLOPT_TIMEOUT, index ? 15L : 300L);
@@ -125,14 +113,14 @@ void Fetch(std::string url, const std::string &repo, const std::string &tag, con
 }
 } // namespace
 struct Client::Impl {
-    std::string repo, current, target, temporary;
+    std::string current, target, temporary;
     mutable std::mutex mutex;
     Snapshot state;
     launcher::UpdateManifest manifest;
     std::atomic<bool> cancelled{};
     std::thread worker;
-    Impl(std::string r, std::string c, std::string t)
-        : repo(std::move(r)), current(std::move(c)), target(std::move(t)), temporary(target + ".download") {}
+    Impl(std::string c, std::string t)
+        : current(std::move(c)), target(std::move(t)), temporary(target + ".download") {}
     void failure(const std::exception &e) {
         std::lock_guard lock(mutex);
         if (cancelled && state.phase == Phase::downloading) {
@@ -174,8 +162,8 @@ struct Client::Impl {
         return true;
     }
 };
-Client::Client(std::string r, std::string v, std::string t)
-    : impl_(std::make_unique<Impl>(std::move(r), std::move(v), std::move(t))) {
+Client::Client(std::string v, std::string t)
+    : impl_(std::make_unique<Impl>(std::move(v), std::move(t))) {
 }
 Client::~Client() {
     cancel();
@@ -200,20 +188,31 @@ Snapshot Client::snapshot() const {
 bool Client::startCheck() {
     auto &p = *impl_;
     return p.launch(Phase::checking, [&p] {
-        if (!Repo(p.repo))
-            throw std::runtime_error("未配置 Gitee 更新仓库");
-        Transfer t;
-        t.limit = 4096;
-        t.cancelled = &p.cancelled;
-        Fetch(urls::ManifestUrl(p.repo), p.repo, "", "", true, t);
+        const auto routes = launcher::updates::Manifests("switch");
+        launcher::UpdateManifest m;
+        size_t source = 0;
+        for (size_t i = 0; i < routes.size(); ++i) {
+            try {
+                Transfer t;
+                t.limit = 4096;
+                t.cancelled = &p.cancelled;
+                Fetch(routes[i], i, "", "", true, t);
+                source = i;
+                m = launcher::ParseManifest(t.text, launcher::Platform::switch_nro);
+                break;
+            } catch (const std::exception &) {
+                if (p.cancelled || i + 1 == routes.size())
+                    throw;
+            }
+        }
         if (p.cancelled)
             throw std::runtime_error("已取消检查");
-        auto m = launcher::ParseManifest(t.text, launcher::Platform::switch_nro);
         // versionName is the Switch port version in both legacy and split
         // manifests. A new core alone never offers an NRO replacement.
         const bool newer = launcher::NewerVersion(m.version, p.current);
         std::lock_guard lock(p.mutex);
         p.manifest = std::move(m);
+        p.state.source = source == 0 ? "CNB" : "GitHub";
         p.state.versionName = p.manifest.version;
         p.state.releaseNotes = p.manifest.releaseNotes;
         p.state.total = p.manifest.size;
@@ -233,54 +232,64 @@ bool Client::startDownload() {
         if (p.target != switch_game::playerPath)
             throw std::runtime_error("当前不是可更新的 SD 卡 NRO，请手动更新");
         const auto m = p.manifest;
-        int fd = -1;
-        for (unsigned i = 0; i < 1000 && fd < 0; ++i) {
-            p.temporary = p.target + ".download." + std::to_string(i);
-            fd = open(p.temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-            if (fd < 0 && errno != EEXIST)
-                throw std::runtime_error("无法创建更新暂存文件");
-        }
-        if (fd < 0)
-            throw std::runtime_error("没有可用的更新暂存文件名");
-        FILE *f = fdopen(fd, "wb");
-        if (!f) {
-            close(fd);
-            std::error_code ec;
-            fs::remove(p.temporary, ec);
-            throw std::runtime_error("无法打开更新暂存文件");
-        }
-        try {
-            Transfer t;
-            t.file = f;
-            t.limit = m.size;
-            t.cancelled = &p.cancelled;
-            t.progress = [&p](auto n) {
-                std::lock_guard lock(p.mutex);
-                p.state.received = n;
-            };
-            Fetch("https://gitee.com/" + p.repo + "/releases/download/" + m.tag + "/" + m.file, p.repo, m.tag,
-                  m.file, false, t);
-            if (std::fflush(f) || fsync(fileno(f)))
-                throw std::runtime_error("写入更新失败");
-            if (std::fclose(f)) {
-                f = nullptr;
-                throw std::runtime_error("关闭更新文件失败");
-            }
-            f = nullptr;
-            if (!launcher::VerifiedPayload(m, t.count, t.hash.Finish()))
-                throw std::runtime_error("更新文件大小或 SHA-256 不匹配");
-            if (!PlayerMatches(p.temporary, m.version))
-                throw std::runtime_error("更新文件不是对应版本的正式主程序");
-            std::lock_guard lock(p.mutex);
+        const auto routes = launcher::updates::Assets(m.tag, m.file);
+        for (size_t i = 0; i < routes.size(); ++i) {
             if (p.cancelled)
                 throw std::runtime_error("已取消下载");
-            p.state.phase = Phase::ready_to_install;
-        } catch (...) {
-            if (f)
-                std::fclose(f);
-            std::error_code ec;
-            fs::remove(p.temporary, ec);
-            throw;
+            {
+                std::lock_guard lock(p.mutex);
+                p.state.received = 0;
+            }
+            int fd = -1;
+            for (unsigned i = 0; i < 1000 && fd < 0; ++i) {
+                p.temporary = p.target + ".download." + std::to_string(i);
+                fd = open(p.temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+                if (fd < 0 && errno != EEXIST)
+                    throw std::runtime_error("无法创建更新暂存文件");
+            }
+            if (fd < 0)
+                throw std::runtime_error("没有可用的更新暂存文件名");
+            FILE *f = fdopen(fd, "wb");
+            if (!f) {
+                close(fd);
+                std::error_code ec;
+                fs::remove(p.temporary, ec);
+                throw std::runtime_error("无法打开更新暂存文件");
+            }
+            try {
+                Transfer t;
+                t.file = f;
+                t.limit = m.size;
+                t.cancelled = &p.cancelled;
+                t.progress = [&p](auto n) {
+                    std::lock_guard lock(p.mutex);
+                    p.state.received = n;
+                };
+                Fetch(routes[i], i, m.tag, m.file, false, t);
+                if (std::fflush(f) || fsync(fileno(f)))
+                    throw std::runtime_error("写入更新失败");
+                if (std::fclose(f)) {
+                    f = nullptr;
+                    throw std::runtime_error("关闭更新文件失败");
+                }
+                f = nullptr;
+                if (!launcher::VerifiedPayload(m, t.count, t.hash.Finish()))
+                    throw std::runtime_error("更新文件大小或 SHA-256 不匹配");
+                if (!PlayerMatches(p.temporary, m.version))
+                    throw std::runtime_error("更新文件不是对应版本的正式主程序");
+                std::lock_guard lock(p.mutex);
+                if (p.cancelled)
+                    throw std::runtime_error("已取消下载");
+                p.state.phase = Phase::ready_to_install;
+                return;
+            } catch (...) {
+                if (f)
+                    std::fclose(f);
+                std::error_code ec;
+                fs::remove(p.temporary, ec);
+                if (ec || p.cancelled || i + 1 == routes.size())
+                    throw;
+            }
         }
     });
 }
