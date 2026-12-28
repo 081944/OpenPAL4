@@ -42,9 +42,10 @@ std::mutex renderSettingsMutex;
 RenderPreferences renderSettings;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_pal4_port_VulkanActivity_nativeSetRenderSettings(
-    JNIEnv*, jclass, jint fps, jint anisotropy, jint distance) {
+    JNIEnv*, jclass, jint fps, jint anisotropy, jint distance, jint scale) {
     const std::lock_guard lock(renderSettingsMutex);
-    renderSettings=RenderPreferences{std::uint32_t(fps),std::uint32_t(anisotropy),std::uint32_t(distance)}.Normalized();
+    renderSettings=RenderPreferences{std::uint32_t(fps),std::uint32_t(anisotropy),std::uint32_t(distance),
+                                     std::uint32_t(scale)}.Normalized();
 }
 
 RenderPreferences LoadRenderPreferences(const std::filesystem::path&) {
@@ -57,9 +58,10 @@ void SaveRenderPreferences(const std::filesystem::path&,RenderPreferences value)
     if(!env)throw std::runtime_error("Android settings: missing JNI environment");
     auto activity=static_cast<jobject>(SDL_AndroidGetActivity());
     auto type=activity?env->GetObjectClass(activity):nullptr;
-    auto save=type?env->GetMethodID(type,"saveRenderSettings","(III)Z"):nullptr;
+    auto save=type?env->GetMethodID(type,"saveRenderSettings","(IIII)Z"):nullptr;
     const bool saved=save && env->CallBooleanMethod(activity,save,
-        static_cast<jint>(value.frameRateLimit),static_cast<jint>(value.anisotropy),static_cast<jint>(value.renderDistance));
+        static_cast<jint>(value.frameRateLimit),static_cast<jint>(value.anisotropy),static_cast<jint>(value.renderDistance),
+        static_cast<jint>(value.renderScalePercent));
     const bool failed=env->ExceptionCheck();
     if(failed)env->ExceptionClear();
     if(type)env->DeleteLocalRef(type);

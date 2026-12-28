@@ -3,6 +3,7 @@
 #include "data_zip.h"
 #include "launcher/core/integrity/data_sha256.h"
 #include <fstream>
+#include <vector>
 
 namespace pal4::launcher {
 namespace {
@@ -133,7 +134,7 @@ void ExportSavePackage(const DataLocations &locations, std::ostream &out, const 
     auto report = [&] { Check(!progress || progress(done, 2 * total), "已取消导出。"); };
     report();
     SaveZip zip(out);
-    std::array<char, 65536> buffer;
+    std::vector<char> buffer(65536);
     std::string index = "OPENPAL4-SAVE-1\n";
     for (bool copying : {false, true}) {
         if (copying) {

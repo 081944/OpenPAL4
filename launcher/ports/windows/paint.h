@@ -24,7 +24,7 @@ enum Action {
     Download,
     End
 };
-enum class Page { Home, About, Help, Update };
+enum class Page { Home, About, Help, Update, Lan };
 
 // The model determines display and tab order. Control IDs remain tied to
 // commands, not to their current position in the shared layout.
@@ -68,6 +68,8 @@ class PaintSession {
 ui::Rect Bounds(Action id);
 std::wstring Label(Action id, const View &view);
 RECT ProgressBounds(const View &view);
-void PaintBackground(HDC dc, const View &view, const RECT &dirty);
+struct LanDisplay;
+void PaintBackground(HDC dc, const View &view, const RECT &dirty, const LanDisplay *lan = nullptr);
+void PaintLanControl(const DRAWITEMSTRUCT &item, const View &view, const LanDisplay &lan, bool hover);
 void PaintButton(HDC dc, const View &view, Action id, unsigned state, bool hover);
 } // namespace pal4::sdl_game::windows

@@ -21,6 +21,7 @@ public final class LauncherSettingsContract {
                 if (item == MSAA) require(SceneSamples.supported(SceneSamples.MASK, value));
                 if (item == FPS_LIMIT) require(value == RenderSettings.fpsAt(i));
                 if (item == DISTANCE) require(value == RenderSettings.distanceAt(i));
+                if (item == RENDER_SCALE) require(value == RenderSettings.scaleAt(i));
                 if (item == ANISOTROPY) require(value == RenderSettings.anisotropyAt(i));
                 if (item == DEGREES) require(value == CombatTiltGesture.MAX_DEGREES - i);
             }

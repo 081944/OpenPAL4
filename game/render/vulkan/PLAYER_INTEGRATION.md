@@ -1,5 +1,29 @@
 # SDL player integration status
 
+### Scene resolution and native UI
+
+The launcher and live display menu share a per-device percentage (50/67/75/85/100).
+Use the projection viewport for layout and input, and the active extent for
+raster offsets, frame copies and scene effects. At less than 100%, only the
+main scene viewport and render area shrink. The scene resolves into the top
+left of the presentation image. Before the first Rml draw (or the final overlay
+for a frame without Rml), copy that rectangle to a non-overlapping scratch image,
+linearly expand it back to the display, and load the result for a native UI pass.
+Offscreen targets keep their requested size. Changes take effect at a frame
+boundary. If transfer destination usage, linear blitting or scratch allocation
+is unavailable, the actual scale reported with scene/output sizes is 100%.
+
+Run pal4-vulkan-composition-draw-test with the usual game data, shaders,
+UI root and log, followed by 0 or 4 for MSAA. It compares Q01 and actor
+pixels, native HUD edges, resize, video, depth, captures and fades. A no-UI
+terminal capture is compared pixel-for-pixel with the centered 320x240 crop
+of a 400x240 presented frame: after endFrame, use the projection viewport,
+not the smaller pre-upscale scene viewport. Append --tablet after the MSAA
+argument to request a 1366x1024 scene with a 2732x2048 HUD. The test checks
+the reported effective dimensions and logs native fallback separately; a
+fallback run does not exercise upscaling. This tests rendering dimensions,
+not performance on an iPad.
+
 ### Switch: synchronous BSP submission
 
 The private BSP batch records the bounds of its own successfully prepared

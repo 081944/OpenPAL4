@@ -89,6 +89,7 @@ public:
     VkImageView currentImageView() const noexcept override;
     VkFormat format() const noexcept override;
     VkExtent2D extent() const noexcept override;
+    bool canWriteMainImage() const noexcept override;
 
 private:
     struct Impl;

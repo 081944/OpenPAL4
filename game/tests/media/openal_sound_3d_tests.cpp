@@ -1,5 +1,7 @@
 #include "media/audio/openal_sound_3d.h"
 #include "../../media/audio/openal_pcm_repeat.h"
+#include <AL/al.h>
+#include <AL/alc.h>
 #include <stdexcept>
 #include <chrono>
 #include <thread>
@@ -31,6 +33,25 @@ int main(){
     command.kind=Sound3dCommandKind::play;command.loops=2;backend.Execute(command);
     for(unsigned i=0;i<200 && !completed;++i){std::this_thread::sleep_for(std::chrono::milliseconds(5));backend.Poll();}
     Check(completed==1);
+    // Exhaust this context's real OpenAL Soft source pool without starting any voices.
+    auto* device=alcGetContextsDevice(alcGetCurrentContext());
+    ALCint mono{},stereo{};
+    alcGetIntegerv(device,ALC_MONO_SOURCES,1,&mono);
+    alcGetIntegerv(device,ALC_STEREO_SOURCES,1,&stereo);
+    Check(alcGetError(device)==ALC_NO_ERROR && mono+stereo>0);
+    std::vector<ALuint> sources(mono+stereo);
+    alGenSources(mono+stereo,sources.data());Check(alGetError()==AL_NO_ERROR);
+    command.member="step.wav";
+    bool reported=false;
+    try{backend.Execute(command);}catch(const std::runtime_error& e){
+        const std::string_view message=e.what();
+        reported=message.find("alGenSources AL_OUT_OF_MEMORY (0xA005)")!=std::string_view::npos &&
+                 message.find("voices=0 generation=3 handle=7 member=step.wav")!=std::string_view::npos;
+    }
+    alDeleteSources(mono+stereo,sources.data());Check(alGetError()==AL_NO_ERROR);
+    Check(reported && completed==1);
+    backend.Execute(command);
+    command.kind=Sound3dCommandKind::stop;backend.Execute(command);
     command.kind=Sound3dCommandKind::play;command.bytes=Wave();command.bytes[22]=2;bool rejected=false;
     try{backend.Execute(command);}catch(const std::runtime_error&){rejected=true;}Check(rejected);
 }

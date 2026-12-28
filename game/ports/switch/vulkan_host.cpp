@@ -7,6 +7,9 @@
 #include "frame_workers.h"
 #include "gpu_timestamp.h"
 #include "shadow_queue.h"
+#ifdef PAL4_SWITCH_BENCHMARK
+#include "dev_launcher/bench/present_trace.h"
+#endif
 #include "core/base/frame_profile.h"
 #include "core/base/queue_profile.h"
 #include <switch.h>
@@ -71,6 +74,9 @@ struct VulkanHost::Impl {
      if(create(device,&ci,nullptr,&timestamps)!=VK_SUCCESS){timestamps=VK_NULL_HANDLE;return;}
      timestampBits=q[family].timestampValidBits;
      timestampPeriod=GpuTickNanoseconds(properties.vendorID,properties.deviceName,properties.limits.timestampPeriod);
+#ifdef PAL4_SWITCH_BENCHMARK
+     bench::clockSample.period=properties.limits.timestampPeriod;
+#endif
      gpuTiming.supported=true;
  }
  void ReadTimestamps(uint32_t first,bool& pending,bool& valid,double& milliseconds){
@@ -81,6 +87,9 @@ struct VulkanHost::Impl {
      pending=false;valid=false;
      if(r!=VK_SUCCESS || !values[1] || !values[3])return;
      const uint64_t mask=timestampBits>=64?~uint64_t{0}:((uint64_t{1}<<timestampBits)-1);
+#ifdef PAL4_SWITCH_BENCHMARK
+     if(first<4)bench::clockSample.Observe(values[0]&mask,timestampBits);
+#endif
      milliseconds=double((values[2]-values[0])&mask)*timestampPeriod/1000000.0;valid=true;
  }
 
@@ -117,7 +126,11 @@ struct VulkanHost::Impl {
              pacer.Wait();
              const auto begin=presentQueuedMs?portable::profile::Now():0.;
              const auto result=presentFunction(q,&info);
+#ifdef PAL4_SWITCH_BENCHMARK
+             if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)bench::Presented();
+#else
              if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)presented.fetch_add(1,std::memory_order_relaxed);
+#endif
              if(begin){
                  presentElapsedMs=portable::profile::Now()-begin;
                  presentDispatchMs=begin-presentQueuedMs;
@@ -185,7 +198,11 @@ struct VulkanHost::Impl {
          pacer.Wait();
          portable::profile::Scope timing("vulkan.queue.present");
          const auto result=D<PFN_vkQueuePresentKHR>("vkQueuePresentKHR")(queue,&info);
+#ifdef PAL4_SWITCH_BENCHMARK
+         if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)bench::Presented();
+#else
          if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)presented.fetch_add(1,std::memory_order_relaxed);
+#endif
          if(result==VK_ERROR_OUT_OF_DATE_KHR || result==VK_SUBOPTIMAL_KHR)needsResize=true;
          else Check(result,"present frame");
          return;

@@ -3,9 +3,25 @@
 启动器不依赖原版游戏数据或 Vulkan 初始化。游戏宿主留在 `game/ports/`；
 启动器的界面、业务逻辑、系统适配及测试放在与 `game/` 并列的本目录。
 
+## 音频资源归档
+
+Steam 下载、PC DataMaker、Android 离线包和局域网共享使用同一套音频布局：
+`gamedata/PALSound.cpk` 收纳 7,101 个 MP3/WAV，`gamedata/Music.cpk` 收纳 73 个 SMP。
+保留原始数据，不转码；目标是减少文件数和安装开销，不是缩小音频体积。
+85 个发行版 CPK 的清单保持不变。两个派生包另有固定 SHA-256，不能互换或替代原版 CPK。
+PC 工具仍生成可选含存档的 `.pal4data`，存档不放进音频包。
+
+- 已安装的散文件、旧版数据包及仅打包音效的旧布局仍可使用，无需先转换。新的游戏数据包需用支持 Music.cpk 的版本导入。
+- 每类音频在单份包中只能出现一种形式。旧设备升级后，原目录可与已验证归档并存；打包或共享时优先选择归档，不删除历史文件。请勿把旧散文件当作新归档内资源的覆盖层。
+- 从散文件制作或发送时，为两个临时包额外预留约 866 MiB；在安卓上还需保留下载缓存和正常安装暂存空间。局域网发送结束后清理此次临时包，不直接修改源游戏目录。
+
+[原生写入器](core/import/audio_cpk.h) 与 [Python 写入器](../tools/portable/package_sound.py) 按小写 ASCII 叶名的原版索引键排序；RST v1 平面目录，原始字节后接小写叶名和单个 NUL。归档名、成员数和摘要见[派生目录](core/import/audio_catalog.h)。更新格式时须核对两端输出字节和游戏读取，不要把派生摘要写入发行商的 85 项清单。
+
+本地验收可将含高清界面的新包路径作为 `pal4_data_import_contract` 唯一参数；另用 `pal4_lan_contract GAME_ROOT SAVE_DIR` 验证传输（独立临时目录，源存档需有 1.dat 与 1.png），并用 `pal4_music_asset_contract PACKED_GAMEDATA LOOSE_GAMEDATA` 比对所有曲目。
+
 ## 分层
 
-- [core](core/) 只处理流程、导入与存档导出、恢复点探测、更新清单、校验和报告协议，不创建窗口或依赖游戏。
+- [core](core/) 处理流程、导入与存档导出、[局域网互传与存档同步](LAN.md)、恢复点探测、更新清单、校验和报告协议，不创建窗口或依赖游戏。
 - [ui](ui/) 定义首页共享布局规则、文案、主题与图标，生成各端使用的常量和函数，不生成整棵原生控件树。
 - [ports](ports/) 负责原生界面、系统权限、文件选择、持久化、下载和安装。平台文件夹独立于游戏宿主。
   [Apple 共用层](ports/apple/) 只编译一次进各自的应用，另有 [iOS 自签交接](ports/ios/)
@@ -72,7 +88,7 @@ Switch 可触摸右上角的按钮，或在启动器内按手柄 **Y**；首页�
   Linux 使用 Tk 网格，二者都从生成的行模型装配控件。
 - 平台只选择能力、绑定行为和实现原生控件。例如 iOS 无退出操作，由公共层重新分配页脚；
   Android 另有存储位置切换；三端都支持后台继续游戏；Windows、Linux 可选择游戏目录；
-  Switch 只支持 SD 卡本地导入。更换原生文件选择器不需要修改公共布局。
+  Switch 支持 SD 卡本地导入和局域网互传。更换原生文件选择器不需要修改公共布局。
   添加新控件种类或行为时，先定义它的绑定和可见性，再更新各适配端；未知、重复、遗漏、
   越界和重叠的布局不会生成。
 - [ui/generate.py](ui/generate.py) 从上述配置和[项目鸣谢](../README.md#鸣谢)生成
@@ -82,7 +98,7 @@ Switch 可触摸右上角的按钮，或在启动器内按手柄 **Y**；首页�
   修改边距、配色及版本格式，检查三种绑定是否随之变化。两个检查均已纳入 CTest 和 VK、Apple 打包前检查。
   有 JDK 时编译并执行测试布局的 Java 绑定，Linux 上有 C++20 编译器时还会验证调序后的触摸和手柄映射。
   客户端不需要读取 JSON、README 或联网获取鸣谢。
-  Switch 的[项目二维码](ports/switch/gitee_qr.h)指向 Gitee，不是 QQ 群邀请链接。
+  Switch 的[项目二维码](ports/switch/cnb_qr.h)指向 CNB，不是 QQ 群邀请链接。
 - 关于页分别显示核心版本、当前 Port 版本、构建日期及可取得的 Git 提交号；没有版本元数据时
   不把其他平台的版本号当作本机版本。Android、Apple、Switch、Windows、Linux 各自负责
   文件选择、进程、权限和图形控件。没有桌面环境的 R36S 保留脚本入口。
@@ -131,8 +147,8 @@ C++ 共享层不创建窗口、不发起 HTTP 请求，也不启动游戏。界�
 |---|---|---|
 | [Android](../game/ports/android/README.md) | 系统文件选择器，content URI 顺序读取 | android.json，APK 比较 versionCode；系统安装器、受限时通知返回 |
 | [iOS 和 macOS](../game/ports/apple/README.md) | 系统文件选择器，可导入数据、导入和导出存档 | 主仓自动构建按 ios、macos-arm64、macos-x86_64 检查；iOS 自签工具或分享，Mac 校验并自动安装重启 |
-| [Switch](../game/ports/switch/README.md) | SD 卡，兼容原来的资源和存档分离路径 | switch.json，NRO 校验、备份、替换，能自动重载时重载 |
-| [Windows VK](../game/ports/windows_vulkan/README.md) | 选本机 gamedata，没有完整游戏包导入 | windows.json，ZIP 校验后自动安装重启；带参数启动绕过窗口 |
+| [Switch](../game/ports/switch/README.md) | 本地数据包和存档包，沿用分离路径 | [HOME NSP](../tools/switch_home/README.md) 首次部署；switch.json 提供主 NRO 自动更新，支持关闭及手动检查 |
+| [Windows VK](../game/ports/windows_vulkan/README.md) | 选本机 gamedata，没有完整游戏包导入 | windows.json，点击“下载并安装”后校验 ZIP、替换程序并重启启动器；带参数启动绕过窗口 |
 | [桌面 Linux](../game/ports/linux/README.md) | 选本机 gamedata，支持单独导入存档，命令行兼容包导入 | linux.json，图形启动器校验后自动安装重启；带参数启动保留原 CLI |
 
 - `launcher_flow.h`：检查、详情、下载、安装和导入的状态转换及进度。Apple、Windows 和
@@ -140,7 +156,7 @@ C++ 共享层不创建窗口、不发起 HTTP 请求，也不启动游戏。界�
   手柄按键、系统权限、安装回调等仍归平台层。
 - `update_manifest.cpp`：解析至多 4096 字节的 UTF-8 latest.json，校验平台、版本、
   文件名、tag、大小、SHA-256 和发布说明。Switch 与 Windows 用三段数值版本比较。
-  各端共用 Gitee 的 `updates` 分支，按渠道读取 `<channel>.json`，附件在相应 tag 的发行版下。
+  各端优先读取 CNB 的 `updates` 分支，失败时回退到 GitHub，按渠道读取 `<channel>.json`，附件在相应 tag 的发行版下。
   旧版固定路径由兼容标签提供，见[发布和迁移说明](../docs/BUILDING.md#update-channels)。
   下载仅允许 HTTPS，禁止跨平台套用其他渠道。无清单不等于有更新。
 - `data_import.cpp`：游戏包与存档包分别进入 ImportDataPackage 和 ImportSavePackage。
@@ -177,9 +193,11 @@ ctest --test-dir build-launcher -C Debug --output-on-failure
 
 在 Windows VK 主机构建中构建并运行 pal4_launcher_flow_contract、
 pal4_update_manifest_contract、pal4_data_import_contract、pal4_windows_launcher_contract。
-测试使用合成内容，不需要服务器、原版存档或电视输出。
+Windows 还可构建 pal4_windows_install_driver，运行 CTest 的 pal4_windows_update_install。
+也可直接用 launcher 独立构建这些测试。测试使用合成内容和临时目录，不需要服务器、
+原版存档或电视输出。更新测试重启的是测试程序，不是玩家的游戏。
 
-Android 另运行 `launcher/ports/android/tests/test-gitee-update-source.ps1 -AndroidJar <android.jar>`。
+Android 另运行 `launcher/ports/android/tests/test-android-update-source.ps1 -AndroidJar <android.jar>`。
 可选参数 `-NativeLibraryDir` 指向按主机平台编译的 pal4_launcher 动态库目录
 （launcher/ports/android/jni 下的 JNI 入口和共享清单、导入实现，C++20，包含仓库根目录、
 JDK include 及平台 JNI 头目录），可额外跑清单、生命周期、导入与回滚备份合同。

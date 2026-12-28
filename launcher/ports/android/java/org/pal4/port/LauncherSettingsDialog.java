@@ -316,13 +316,14 @@ final class LauncherSettingsDialog extends Dialog {
     }
 
     void bind(boolean fps, boolean graph, boolean debug, boolean hidden, AndroidGameSettings.Tilt initialTilt,
-              boolean mobile, boolean pad, int samples, int mask, int limit, int filter, int distance,
+              boolean mobile, boolean pad, int samples, int mask, int limit, int filter, int distance, int scale,
               AndroidLauncherView.SaveDisplaySettings commit) {
         HashMap<LauncherSettings, Integer> draft = new HashMap<>();
         draft.put(MSAA, SceneSamples.selected(mask, samples));
         draft.put(FPS_LIMIT, limit);
         draft.put(ANISOTROPY, filter);
         draft.put(DISTANCE, distance);
+        draft.put(RENDER_SCALE, scale);
         draft.put(MOBILE, mobile ? 1 : 0);
         draft.put(FORCE_PAD, pad ? 1 : 0);
         draft.put(FPS, fps ? 1 : 0);
@@ -356,7 +357,7 @@ final class LauncherSettingsDialog extends Dialog {
                 draft.put(item, item.values[choices.get(item).getAsInt()]);
             commit.save(draft.get(FPS) != 0, draft.get(GRAPH) != 0, draft.get(DEBUG_MENU) != 0,
                 draft.get(HIDE_ARROW) != 0, motion.get(), draft.get(MOBILE) != 0, draft.get(FORCE_PAD) != 0,
-                draft.get(MSAA), draft.get(FPS_LIMIT), draft.get(ANISOTROPY), draft.get(DISTANCE));
+                draft.get(MSAA), draft.get(FPS_LIMIT), draft.get(ANISOTROPY), draft.get(DISTANCE), draft.get(RENDER_SCALE));
             dismiss();
         });
     }

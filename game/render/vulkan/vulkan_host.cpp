@@ -56,6 +56,7 @@ struct SurfaceHost::Impl {
     VkFormat format{};
     VkPresentModeKHR presentMode=VK_PRESENT_MODE_FIFO_KHR;
     VkExtent2D extent{},createdDrawable{};
+    bool writableMainImage{};
     std::vector<VkImage> images;
     std::vector<VkImageView> views;
     std::vector<VkSemaphore> finished;
@@ -163,8 +164,8 @@ struct SurfaceHost::Impl {
 #ifdef PAL4_TEST_GPU_SCENE_CAPTURE
         if(!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
             throw std::runtime_error("GPU scene capture test requires a transfer destination");
-        info.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 #endif
+        info.imageUsage|=caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         info.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform=caps.currentTransform;
         // The scene and UI use window coordinates. Identity lets the compositor orient the frame.
@@ -208,6 +209,7 @@ struct SurfaceHost::Impl {
             Check(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore), "create image presentation semaphore");
             finished.push_back(semaphore);
         }
+        writableMainImage=(info.imageUsage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)!=0;
         createdDrawable=drawable;
         needsResize=false;
         return true;
@@ -431,5 +433,6 @@ VkCommandBuffer SurfaceHost::commandBuffer() const noexcept { return impl_->fram
 VkImage SurfaceHost::currentImage() const noexcept { return impl_->frame && !impl_->offscreen ? impl_->images[impl_->imageIndex] : VK_NULL_HANDLE; }
 VkImageView SurfaceHost::currentImageView() const noexcept { return impl_->frame && !impl_->offscreen ? impl_->views[impl_->imageIndex] : VK_NULL_HANDLE; }
 VkFormat SurfaceHost::format() const noexcept { return impl_->format; }
+bool SurfaceHost::canWriteMainImage() const noexcept { return impl_->writableMainImage; }
 VkExtent2D SurfaceHost::extent() const noexcept { return impl_->extent; }
 }

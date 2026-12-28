@@ -8,7 +8,7 @@ struct AppleGameSettings {
     bool active{}, fps{}, graph{}, debug{}, advance{}, speed{};
     bool mobileUi{}, combatTilt{};
     float position{}, height = .35f;
-    int samples{}, fpsLimit{}, anisotropy{1}, renderDistance{1}, tiltDegrees{10};
+    int samples{}, fpsLimit{}, anisotropy{1}, renderDistance{1}, renderScalePercent{100}, tiltDegrees{10};
     bool reverseTilt{}, hideArrow{}, forceVirtualPad{}, continueBackground{};
     std::string version;
 };

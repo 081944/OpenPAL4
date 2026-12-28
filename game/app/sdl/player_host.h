@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+struct SDL_Window;
 
 namespace pal4::sdl_game {
 
@@ -49,6 +50,7 @@ public:
 #ifdef __SWITCH__
     virtual bool UseLauncherOverlay() const { return false; }
 #endif
+    virtual void SetWindowIcon(SDL_Window*) const {}
     virtual bool OpenTitleSettingsAtStartup() const { return false; }
     virtual bool ConsumeBackgroundSaveRequest() { return false; }
 #if defined(__ANDROID__) || defined(PAL4_IOS)

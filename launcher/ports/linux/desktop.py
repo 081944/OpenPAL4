@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -23,6 +24,8 @@ from tkinter import filedialog, scrolledtext
 import home_ui as ui
 import hd_ui
 import linux_update
+import lan_service
+from lan_dialog import LanDialog
 from pal4_data_package import CPKS, DIRS, UI_REQUIRED, SAVE_HEADER, verify
 
 ENDPOINT = "https://pal4.pal4funs.top/openpal4/launcher/vk/crash-report"
@@ -119,9 +122,10 @@ def ui_path(source):
 def missing_files(data, selected_ui=None):
     data = Path(data)
     missing = [name + ".cpk" for name in sorted(CPKS) if not original_child(data, name + ".cpk")]
-    missing += [name + "/" for name in DIRS if not original_child(data, name, directory=True)]
-    if not original_child(data, "PALSound", directory=True) and not original_child(data, "PALSound.cpk"):
-        missing.append("PALSound/ 或 PALSound.cpk")
+    missing += [name + "/" for name in DIRS if name != "Music" and not original_child(data, name, directory=True)]
+    for name in ("Music", "PALSound"):
+        if not original_child(data, name, directory=True) and not original_child(data, name + ".cpk"):
+            missing.append(f"{name}/ 或 {name}.cpk")
     root = data.parent
     candidates = [root / "mods/openpal4/gamedatas/ui", root / "ui/rmlui"]
     ui_missing = [[item for item in sorted(UI_REQUIRED) if not (candidate / item).is_file()] for candidate in candidates]
@@ -352,8 +356,15 @@ class Desktop:
         self.set_tk_defaults()
         self.process = None
         imported = self.data_home / "resources/gamedata"
-        default = imported if imported.is_dir() else Path.cwd() / "PAL4/gamedata"
+        bundled = Path.cwd() / "PAL4/gamedata"
+        default = bundled if bundled.is_dir() and not imported.is_dir() else imported
         self.data = data_path(self.config.get("data", default))
+        self.save_directory = self.data_home / "save"
+        self.lan = None
+        self.lan_error = None
+        self.lan_state = {}
+        self.lan_dialog = None
+        self._lan_paused = False
         self.ui_data = self.config.get("ui_data", "")
         if not ui_path(self.ui_data):
             try:
@@ -361,7 +372,17 @@ class Desktop:
                 self.ui_data = str(installed) if ui_path(installed) else ""
             except (OSError, ValueError, KeyError):
                 self.ui_data = ""
+        self._open_lan_service()
         root.title(ui.TITLE)
+        directory = Path(__file__).resolve().parent
+        icon = directory / "openpal4.png"
+        if not icon.is_file() and directory.parts[-3:] == ("launcher", "ports", "linux"):
+            icon = directory.parents[2] / "assets/branding/openpal4.png"
+        if icon.is_file():
+            try:
+                root.iconphoto(True, tk.PhotoImage(master=root, file=str(icon)))
+            except tk.TclError:
+                pass  # Older Tk builds can lack PNG support.
         self.style(root, bg="BACKGROUND")
         root.bind("<Destroy>", self.on_destroy, add="+")
         root.after(300, self.check_system_theme)
@@ -452,7 +473,70 @@ class Desktop:
             self.upload_button.grid(row=0, column=0, sticky="w")
             self.pulse()
         self.refresh()
+        root.after(1000, self.poll_lan)
         self.home_buttons["play"].focus_set()
+
+    def _lan_locations(self):
+        root = self.data.parent if self.data.name.casefold() == "gamedata" else self.data
+        return root, self.save_directory, self.state_home / "lan"
+
+    def _open_lan_service(self):
+        self._lan_ui = self.ui_data
+        try:
+            self.lan = lan_service.LanService(*self._lan_locations(), name=socket.gethostname(),
+                                              ui_directory=ui_path(self.ui_data))
+            self.lan_state = self.lan.state()
+            self.lan_error = None
+        except (OSError, RuntimeError, ValueError) as error:
+            self.lan = None
+            self.lan_error = str(error)
+            self.lan_state = {}
+
+    def _pause_lan(self):
+        if self.lan and not self._lan_paused:
+            try:
+                self.lan.pause()
+                self._lan_paused = True
+            except (OSError, RuntimeError) as error:
+                self.lan_error = str(error)
+                raise
+
+    def _resume_lan(self):
+        if self.lan and self._lan_paused:
+            try:
+                self.lan.resume()
+                self._lan_paused = False
+            except (OSError, RuntimeError) as error:
+                self.lan_error = str(error)
+                self.refresh()
+
+    def poll_lan(self):
+        if not self.root.winfo_exists():
+            return
+        if self.lan:
+            try:
+                state = self.lan.state()
+                # Apply a changed standalone UI only between sessions.
+                if (self._lan_ui != self.ui_data and not self._lan_paused
+                        and not self.lan_dialog and not state.get("busy")):
+                    self.lan.close()
+                    self._open_lan_service()
+                    state = self.lan_state
+                if state != self.lan_state:
+                    self.lan_state = state
+                    if not state.get("busy"):
+                        self.data = data_path(self.data)
+                    self.refresh()
+                self.lan_error = None
+            except (OSError, RuntimeError, ValueError) as error:
+                self.lan_error = str(error)
+        self.root.after(1000, self.poll_lan)
+
+    def open_lan(self):
+        if self.lan_dialog and self.lan_dialog.window.winfo_exists():
+            self.lan_dialog.window.lift()
+            return
+        self.lan_dialog = LanDialog(self)
 
     def home_card(self, parent, item, callback):
         primary = item.action == "play"
@@ -621,6 +705,9 @@ class Desktop:
         if event.widget is self.root:
             self.update_stopped.set()
             self.theme_monitor.close()
+            if self.lan:
+                self.lan.close()
+                self.lan = None
 
     def draw_icon(self, canvas, action):
         canvas.delete("all")
@@ -653,6 +740,15 @@ class Desktop:
     def refresh(self):
         self.missing = missing_files(self.data, self.ui_data)
         text = ("游戏数据尚未就绪，请查看缺失文件详情。" if self.missing else "游戏数据已就绪") + "\n" + str(self.data)
+        if self.lan_state:
+            peers = self.lan_state.get("peers", [])
+            paired = sum(bool(peer.get("paired")) for peer in peers)
+            pending = self.lan_state.get("pairingCode")
+            text += f"\n局域网：{'已启用' if self.lan_state.get('enabled') else '未启用'}，已配对 {paired} 台设备"
+            if pending:
+                text += f"；配对请求来自 {self.lan_state.get('pairingName') or '另一台设备'}，请打开局域网配对并核对六码"
+        elif self.lan_error:
+            text += "\n局域网服务不可用：" + self.lan_error
         self.status.configure(text=text)
         self.refresh_status_color()
         if self.missing:
@@ -720,6 +816,11 @@ class Desktop:
             button.bind("<Return>", lambda event, fn=action: finish(fn))
             if not index:
                 button.focus_set()
+        lan_button = self.style(tk.Button(dialog, text="局域网配对与同步", command=lambda: finish(self.open_lan),
+                                         width=28, pady=10, cursor="hand2", takefocus=True, relief="flat"),
+                                bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER",
+                                highlightcolor="ACCENT", highlightbackground="BORDER")
+        lan_button.pack(padx=20, pady=10)
         dialog.protocol("WM_DELETE_WINDOW", finish)
         dialog.bind("<Escape>", lambda event: finish())
         dialog.grab_set()
@@ -727,12 +828,18 @@ class Desktop:
     def choose_data(self):
         selected = filedialog.askdirectory(title="选择游戏根目录或 gamedata 目录")
         if selected:
+            self._pause_lan()
+            if self.lan:
+                self.lan.close()
+                self.lan = None
             self.data = data_path(selected)
             self.config["data"] = str(self.data)
             try:
                 self.write_json(self.config_path, self.config)
             except OSError as error:
                 self.show_text("保存目录失败", str(error))
+            self._open_lan_service()
+            self._lan_paused = False
             self.refresh()
 
     def choose_saves(self):
@@ -742,9 +849,13 @@ class Desktop:
         if source:
             try:
                 operation = import_save_package if package else import_saves
-                copied, skipped = operation(source, self.data_home / "save")
+                self._pause_lan()
+                try:
+                    copied, skipped = operation(source, self.save_directory)
+                finally:
+                    self._resume_lan()
                 self.show_text("导入存档", f"已导入 {copied} 个存档，跳过 {skipped} 个已有存档，未覆盖原文件。")
-            except (OSError, ValueError, zipfile.BadZipFile) as error:
+            except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
                 self.show_text("导入存档失败", str(error))
 
     def choose_ui(self):
@@ -816,6 +927,7 @@ class Desktop:
             return
         exe = Path(__file__).resolve().with_name("pal4-linux-vulkan")
         try:
+            self._pause_lan()
             env = os.environ.copy()
             env["PAL4_LAUNCHER_SETTINGS"] = "1" if settings else "0"
             args = [str(exe), "--data", str(self.data)]
@@ -823,7 +935,8 @@ class Desktop:
                 args += ["--rmlui-data", str(selected_ui)]
             self.process = subprocess.Popen(args, cwd=exe.parent, env=env)
             self.root.after(500, self.poll)
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
+            self._resume_lan()
             self.show_text("启动失败", str(error))
 
     def poll(self):
@@ -831,6 +944,7 @@ class Desktop:
         if code is None:
             self.root.after(500, self.poll)
             return
+        self._resume_lan()
         report = make_report(code)
         if report and not self.report:
             self.report = report

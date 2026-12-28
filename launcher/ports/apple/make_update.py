@@ -107,7 +107,7 @@ def generate_alt_source(package, update, provider, release_date):
     sources = runpy.run_path(str(Path(__file__).resolve().parents[2] / "core/update/generate_sources.py"))
     raw, release = sources["SOURCES"][ALT_PROVIDERS[provider]]
     root = release.removesuffix("releases/download/").removesuffix("-/").rstrip("/")
-    icon = f"{raw}main/game/ports/common/res/drawable-xxxhdpi/ic_launcher_photo.png"
+    icon = f"{raw}main/assets/branding/openpal4-ios.png"
     permissions = {key: value for key, value in info.items() if key.endswith("UsageDescription")}
     source = {
         "name": "OpenPAL4",

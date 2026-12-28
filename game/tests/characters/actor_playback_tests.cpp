@@ -97,6 +97,7 @@ void EventConsumer(){
     });current=&playback;
     std::vector<Matrix> frames;std::vector<Vertex> vertices;
     playback.SampleFrames(frames);Check(events.empty()&&frames[0][12]==0);
+    Reject([&]{(void)playback.TrySeek(0);}); // no selected clip
     Check(playback.Select("J08")&&events==std::vector<Op>{Op::select,Op::set_time,Op::update_matrices});
     const auto selected=events.size();playback.Sample(vertices,&frames);playback.SampleFrames(frames);
     Check(events.size()==selected&&frames[0][12]==101&&vertices[0].position[0]==102);
@@ -104,7 +105,10 @@ void EventConsumer(){
     playback.SetPause(false);playback.Advance(.5f);Check(events[3]==Op::add_time&&events[4]==Op::update_matrices);
     playback.SampleFrames(frames);Check(frames[0][12]==102&&playback.Time()==.5f);
     playback.Seek(.25f);Check(events[5]==Op::set_time&&events[6]==Op::update_matrices);
+    Check(!playback.TrySeek(playback.Duration()+1.f));
+    Check(events.size()==7 && playback.Time()==.25f && clock==.25f);
     const auto before_blend=events.size();Check(playback.SelectBlended("C01",.2f));
+    Reject([&]{(void)playback.TrySeek(-1.f);}); // blending remains an error
     Check(events.size()==before_blend+2&&events[before_blend]==Op::select&&events[before_blend+1]==Op::select);
     playback.SampleFrames(frames);Check(frames[0][12]==103&&events.size()==before_blend+2);
     reject_recursive=true;playback.Advance(.1f);Check(events.back()==Op::update_matrices);playback.SampleFrames(frames);Check(frames[0][12]==104);

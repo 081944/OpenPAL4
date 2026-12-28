@@ -1,3 +1,4 @@
+#include "vulkan_render_device.h"
 #include "vulkan_effect_renderer.h"
 #include "librw_vulkan_device.h"
 #include "effect_pixel_center.h"
@@ -71,7 +72,7 @@ public:
         if(textures_.size()!=1)throw std::logic_error("PTank requires one texture");
         auto& raster=BeginVariant(state,true);
         auto matrix=CurrentViewProjection(device_);
-        const auto extent=host_.extent();
+        const auto extent=ActiveExtent(device_);
         ApplyEffectPixelCenter(matrix,extent.width,extent.height);
         raster.DrawParticles(instances,textures_.front()->value,matrix);
         return static_cast<std::uint32_t>(instances.size()*2);
@@ -95,7 +96,7 @@ public:
         if(!appearance.empty()&&appearance.size()!=draws.size())throw std::invalid_argument("Vulkan effect appearance size mismatch");
         auto& raster=BeginVariant(state,false);
         auto matrix=ProjectAtomic(CurrentViewProjection(device_),model);
-        const auto extent=host_.extent();
+        const auto extent=ActiveExtent(device_);
         ApplyEffectPixelCenter(matrix,extent.width,extent.height);
         auto& mesh=pool_->scratch;
         mesh.vertices.clear();mesh.indices.clear();mesh.batches.clear();

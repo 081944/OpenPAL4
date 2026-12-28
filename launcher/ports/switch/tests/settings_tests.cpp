@@ -14,6 +14,7 @@ void Check(bool pass,int line) {
 void Settings(const fs::path& root) {
     auto model=SettingsModel::Load(root);
     VERIFY(model.render.frameRateLimit==30 && model.render.renderDistance==1);
+    VERIFY(model.render.renderScalePercent==100);
     VERIFY(model.local.performance && model.local.autoUpdate);
     VERIFY(!model.local.debug && !model.local.fps && !model.local.graph);
     const auto file=root/"launcher-settings.txt";
@@ -22,6 +23,7 @@ void Settings(const fs::path& root) {
     model=SettingsModel::Load(root);
     VERIFY(!model.local.performance && model.local.autoUpdate);
     VERIFY(model.render.frameRateLimit==60 && model.render.anisotropy==4 && model.render.renderDistance==1);
+    VERIFY(model.render.renderScalePercent==100); // Legacy PAL4Render1 without distance or scale.
     for (const auto item:{Setting::Fps,Setting::Graph,Setting::Debug,Setting::Update}) model.Change(item,1,root);
     VERIFY(!model.local.performance && !model.local.autoUpdate && model.local.fps && model.local.graph && model.local.debug);
     VERIFY(LauncherSettings::Load(root)==model.local);
@@ -32,10 +34,19 @@ void Settings(const fs::path& root) {
     model.Change(Setting::Distance,-1,root);
     VERIFY(model.render.anisotropy==2 && model.render.renderDistance==8);
     VERIFY(pal4::vulkan::LoadRenderPreferences(root)==model.render);
+    for (unsigned scale : {50u,67u,75u,85u,100u}) {
+        model.Change(Setting::Scale,1,root);
+        VERIFY(model.render.renderScalePercent==scale);
+        VERIFY(model.render.frameRateLimit==30 && model.render.anisotropy==2 && model.render.renderDistance==8);
+        VERIFY(LoadLauncherRendering(root)==model.render && LauncherSettings::Load(root)==model.local);
+    }
+    model.Change(Setting::Scale,-1,root);
+    VERIFY(model.render.renderScalePercent==85);
     model.Change(Setting::Limit,1,root);
     model.Change(Setting::Distance,1,root);
     VERIFY(model.render.frameRateLimit==0 && model.render.renderDistance==1);
     VERIFY(SettingsModel::Load(root).render.frameRateLimit==0);
+    VERIFY(SettingsModel::Load(root).render.renderScalePercent==85);
     VERIFY(pal4::vulkan::LoadRenderPreferences(root)==model.render);
     fs::rename(file,SettingsBackup(file)); // interrupted between the two SD moves
     VERIFY(LauncherSettings::Load(root)==model.local);
@@ -43,6 +54,11 @@ void Settings(const fs::path& root) {
     int legacy=-1;
     std::ifstream(file)>>legacy;
     VERIFY(legacy==1 && !fs::exists(SettingsBackup(file)));
+    VERIFY(LoadLauncherRendering(root).renderScalePercent==85);
+    bool scaleFailed=false;
+    try { model.Change(Setting::Scale,-1,file); } // A file cannot serve as a settings directory.
+    catch (const std::runtime_error&) { scaleFailed=true; }
+    VERIFY(scaleFailed && model.render.renderScalePercent==85 && model.render==LoadLauncherRendering(root));
     const auto before=model.local;
     bool failed=false;
     try { CommitSettings(root/"missing-temp",file); }

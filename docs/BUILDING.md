@@ -169,23 +169,21 @@ CPKs, extracted scripts, textures, music, fonts, videos, original DLLs or SDK
 archives. Platform dependency versions and binary redistribution obligations
 are still being audited; a successful build is not release clearance.
 
-### Pack locally owned sound assets
+### Pack locally owned audio
 
-The shared Vulkan player can read an optional `PALSound.cpk` in the active
-`gamedata` directory. It opens the archive once and reads individual samples by
-name. Loose game patches have priority, and loose base files still work for
-installations without the archive or for members absent from it.
-The Windows RW comparison build also accepts `gamedata/PALSound.cpk`
-through its original Miles audio backend.
+Use the Windows [DataMaker](../tools/portable/PAL4_DATA_PACKAGE.md) for a complete
+data package. For individual archives use the built-in Python writer:
 
 ```powershell
-python tools/portable/package_sound.py --cpk-tool D:/tools/pal4_cpk_tool.exe --source-dir D:/PAL4/gamedata/PALSound --output-cpk D:/staging/PALSound.cpk
+python tools/portable/package_sound.py --source-dir D:/PAL4/gamedata/PALSound --output-cpk D:/staging/PALSound.cpk
+python tools/portable/package_sound.py --source-dir D:/PAL4/gamedata/Music --output-cpk D:/staging/Music.cpk
 ```
 
-Copy the archive into the `gamedata` selected by Windows VK or use the
-[Switch deployment instructions](../game/ports/switch/README.md#复制本机游戏资源).
-The [Android offline packer](../game/ports/android/README.md#完整离线安装包) creates
-the same archive as part of its build.
+Place the two files in the selected `gamedata` directory. The shared VK runtime and
+Windows RW support both archives and legacy loose audio. The Android offline
+packer also uses this layout. Importing new packages requires a client that
+supports both archives. The original 85 game archives are unchanged.
+
 
 See [release status](release/STATUS.md) and
 [third-party inventory](THIRD_PARTY_NOTICES.md). Project-owned code is licensed

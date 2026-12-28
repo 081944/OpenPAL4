@@ -74,7 +74,7 @@ final class AndroidLauncherView extends LinearLayout {
 
     AndroidLauncherView(Context context, int mode, boolean systemLight, Runnable onPlay, Runnable onResumeGame,
                         Runnable onSettings, Runnable onImport, Consumer<String> onStorage, Runnable onUpload,
-                        Runnable onUpdateDetails, Runnable onTheme, Runnable onExit) {
+                        Runnable onUpdateDetails, Runnable onTheme, Runnable onExit, Runnable onLan) {
         super(context);
         colors = LauncherUi.palette(mode, systemLight);
         light = mode == 1 || (mode == 0 && systemLight);
@@ -159,6 +159,17 @@ final class AndroidLauncherView extends LinearLayout {
         feedback.addView(operation);
         importProgress = progressBar();
         append(feedback, importProgress, 4);
+        Button lan = button("局域网共享与存档同步", "发现、配对并管理设备", false, onLan);
+        // The feedback panel is already the card surface; keep LAN as a flat row inside it.
+        bindPalette(lan, () -> {
+            lan.setTextColor(new ColorStateList(
+                new int[][]{{-android.R.attr.state_enabled}, {android.R.attr.state_pressed},
+                    {android.R.attr.state_focused}, {}},
+                new int[]{colors.MUTED, colors.ON_HOVER, colors.ON_HOVER, colors.TEXT}));
+            lan.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        });
+        lan.setMinHeight(dp(52));
+        append(feedback, lan, 8);
 
         // Urgent crash feedback remains visible even when the body must scroll.
         footer = column();
@@ -298,7 +309,8 @@ final class AndroidLauncherView extends LinearLayout {
     void renderData(String dataError, String message, Integer percent, String exportStorage) {
         boolean starting = percent != null && importProgress.getVisibility() != VISIBLE;
         importData.render(exportStorage != null ? exportStorage : selectedVolume, dataError, percent, exportStorage != null);
-        feedback.setVisibility(message.isEmpty() && percent == null ? GONE : VISIBLE);
+        // The LAN entry is always available, including when no operation runs.
+        feedback.setVisibility(VISIBLE);
         operation.setText(message);
         operation.setVisibility(message.isEmpty() ? GONE : VISIBLE);
         importProgress.setVisibility(percent == null ? GONE : VISIBLE);
@@ -457,7 +469,7 @@ final class AndroidLauncherView extends LinearLayout {
 
     interface SaveDisplaySettings {
         void save(boolean fps, boolean graph, boolean debug, boolean hideArrow, AndroidGameSettings.Tilt tilt, boolean mobile, boolean forcePad, int samples,
-                  int fpsLimit, int anisotropy, int renderDistance);
+                  int fpsLimit, int anisotropy, int renderDistance, int renderScalePercent);
     }
 
     private ProgressBar progressBar() {
@@ -547,14 +559,14 @@ final class AndroidLauncherView extends LinearLayout {
 
     void showDisplaySettings(boolean showFps, boolean showGraph, boolean debugMenu, boolean hideArrow,
                              AndroidGameSettings.Tilt combatTilt, boolean mobileUi, boolean forceVirtualPad, int samples,
-                             int mask, int fpsLimit, int anisotropy, int renderDistance, SaveDisplaySettings save) {
+                             int mask, int fpsLimit, int anisotropy, int renderDistance, int renderScalePercent, SaveDisplaySettings save) {
         if (settingsDialog != null) return;
         LauncherSettingsDialog dialog = new LauncherSettingsDialog(this, light);
         settingsDialog = dialog;
         dialog.setOnDismissListener(ignored -> settingsDialog = null);
 
         dialog.bind(showFps, showGraph, debugMenu, hideArrow, combatTilt, mobileUi, forceVirtualPad,
-            samples, mask, fpsLimit, anisotropy, renderDistance, save);
+            samples, mask, fpsLimit, anisotropy, renderDistance, renderScalePercent, save);
         dialog.show();
     }
 

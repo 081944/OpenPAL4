@@ -9,6 +9,11 @@ class VulkanRenderTexture;
 // The returned device borrows Host. Unsupported auxiliary passes fail
 // explicitly until they have actual Vulkan implementations.
 std::unique_ptr<portable::RenderDevice> CreateRenderDevice(Host&);
+// Applied at the next main frame. All sizing and input APIs remain in display pixels.
+void ConfigureRenderScale(portable::RenderDevice&,unsigned percent,
+                          std::function<void(unsigned,VkExtent2D,VkExtent2D)> report={});
+// Finish the reduced main scene once, before drawing native-resolution UI.
+void BeginNativeUi(portable::RenderDevice&);
 // Set once before drawing. The callback receives the supported 2x/4x bitmask
 // and actual sample count (1 when off) whenever the main target is rebuilt.
 void ConfigureMainSamples(portable::RenderDevice&,unsigned requested,

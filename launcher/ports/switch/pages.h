@@ -45,7 +45,7 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
         s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
         const bool data = item.action == ui::HomeAction::Data;
         s.text(b.x+28, b.y+16, item.title, 30, ink);
-        s.text(b.x+29, b.y+63, data ? ui::localImportHint : item.hint, 20, selected ? ink : s.colors.muted);
+        s.text(b.x+29, b.y+63, data ? "从 SD 卡导入，或使用局域网共享" : item.hint, 20, selected ? ink : s.colors.muted);
         if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, ink);
         if (!data) continue;
         const std::string readiness = "SD 卡  ·  " + (missing.empty() ? std::string("游戏数据已就绪") : missing);
@@ -73,20 +73,20 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
     }
 }
 
-inline void ManageData(Screen &s, bool saves) {
+inline void ManageData(Screen &s, int index) {
     s.text(72, 145, ui::dataManager, 30, s.colors.text);
-    for (int i = 0; i < int(ui::dataChoices.size()); ++i) {
-        const auto &choice = ui::dataChoices[i];
+    for (int i = 0; i < ManageCount; ++i) {
+        const bool sharing = ManageItem(i) == Item::lan;
         const auto b = ImportChoice(i);
-        const bool selected = choice.saves == saves;
+        const bool selected = index == i;
         s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
-        s.text(b.x+28, b.y+16, choice.title, 27, selected ? s.colors.onPrimary : s.colors.text);
-        s.text(b.x+28, b.y+58, choice.hint, 20, selected ? s.colors.onPrimary : s.colors.muted);
+        s.text(b.x+28, b.y+16, sharing ? "局域网共享" : ui::dataChoices[i].title, 27, selected ? s.colors.onPrimary : s.colors.text);
+        s.text(b.x+28, b.y+58, sharing ? "发现并配对设备，下载游戏数据，自动同步存档" : ui::dataChoices[i].hint,
+               20, selected ? s.colors.onPrimary : s.colors.muted);
         if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, s.colors.onPrimary);
     }
-    s.text(72, 478, "将文件放在 SD 卡根目录或 switch 目录，选择上方操作后查看可用文件。", 21, s.colors.muted);
-    s.text(72, 522, "默认保留已有存档。仅在单独导入存档时可选择备份并覆盖同名槽位。", 21, s.colors.muted);
-    s.text(72, 646, "上下选择   A 查看文件", 22, s.colors.muted);
+    s.text(72, 594, "本地导入请将文件放在 SD 卡根目录或 switch 目录。默认保留已有存档。", 20, s.colors.muted);
+    s.text(72, 646, "上下选择   A 确认", 22, s.colors.muted);
     s.button(Back, "B 返回");
 }
 

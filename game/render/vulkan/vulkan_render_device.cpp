@@ -1,5 +1,6 @@
 #include "vulkan_render_device.h"
 #include "vulkan_render_texture.h"
+#include "scene_resolution.h"
 #include "vulkan_texture_process.h"
 #include "core/characters/actor_renderer.h"
 #include "core/effects/frame_deferred.h"
@@ -183,6 +184,11 @@ public:
         if (active_ || ended_) { error="frame already active or awaiting presentation"; return false; }
         try {
             renderPass_=VK_NULL_HANDLE;resumedPass_=VK_NULL_HANDLE;framebuffer_=VK_NULL_HANDLE;
+            nativeUi_=false;
+            if(!selectedTarget_ && depth_.view && appliedRequest_!=requestedScale_){
+                host_.WaitIdle();
+                ReleaseSwapchainAttachments();
+            }
             if(selectedTarget_ && shadowMask_)host_.BeginShadowMask();
             else if(selectedTarget_)host_.BeginOffscreen();
             else if (!host_.BeginFrame()) {
@@ -196,7 +202,8 @@ public:
             }
             if(!selectedTarget_ && !depth_.view)CreateMainAttachments();
             renderPass_=RenderPass(false);
-            const auto extent=selectedTarget_?selectedTarget_->extent():host_.extent();frameExtent_=extent;
+            const auto extent=selectedTarget_?selectedTarget_->extent():sceneExtent_;
+            frameExtent_=extent;
             if(shadowMask_ && selectedTarget_ && host_.queuedShadowPasses()){
                 // Avoid destroying a framebuffer every mask. Its attachments
                 // outlive all queued draws, even across swapchain recreation.
@@ -230,7 +237,8 @@ public:
 #ifdef __SWITCH__
             }
 #endif
-            ++info_.framesBegun; info_.width=static_cast<int>(extent.width); info_.height=static_cast<int>(extent.height); error.clear(); return true;
+            const auto logical=selectedTarget_?extent:host_.extent();
+            ++info_.framesBegun; info_.width=static_cast<int>(logical.width); info_.height=static_cast<int>(logical.height); error.clear(); return true;
         } catch (const portable::FrameDeferred&) {throw;}
         catch (const std::exception& e) {failed_=true; error=e.what(); return false;}
     }
@@ -240,6 +248,7 @@ public:
         if (!active_) {error="no active Vulkan frame"; return false;}
         try {
             if(cameraEnd_)cameraEnd_();
+            BeginUi();
             if(!selectedTarget_ && mainFrameOverlay_)mainFrameOverlay_();
         }catch(const std::exception& e){failed_=true;error=e.what();return false;}
         vkCmdEndRenderPass(host_.commandBuffer()); active_=false; ended_=true;
@@ -282,7 +291,35 @@ public:
         requestedSamples_=requested;
         reportSamples_=std::move(report);
     }
-    VkSampleCountFlagBits Samples() const {return selectedTarget_?VK_SAMPLE_COUNT_1_BIT:mainSamples_;}
+    void ConfigureScale(unsigned percent,std::function<void(unsigned,VkExtent2D,VkExtent2D)> report) {
+        requestedScale_=NormalizeRenderScalePercent(percent);
+        if(report)reportScale_=std::move(report);
+    }
+    void BeginUi() {
+        if(!active_ || selectedTarget_ || nativeUi_ || !scratch_.image)return;
+        const auto command=host_.commandBuffer();
+        const auto output=host_.currentImageView();
+        nativeUi_=true;
+        const auto pass=RenderPass(false);
+        auto& cached=uiFramebuffers_[output];
+        if(!cached){
+            const VkImageView views[]={output,uiDepth_.view?uiDepth_.view:depth_.view};
+            VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+            fb.renderPass=pass;fb.attachmentCount=2;fb.pAttachments=views;
+            fb.width=host_.extent().width;fb.height=host_.extent().height;fb.layers=1;
+            Check(vkCreateFramebuffer(host_.device(),&fb,nullptr,&cached),"create UI framebuffer");
+        }
+        vkCmdEndRenderPass(command);
+        UpscaleScene(host_,scratch_.image,frameExtent_);
+        frameExtent_=host_.extent();
+        renderPass_=pass;resumedPass_=VK_NULL_HANDLE;framebuffer_=cached;
+        VkClearValue clear[2]{};clear[1].depthStencil={1.f,0};
+        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass=pass;begin.framebuffer=cached;begin.renderArea.extent=frameExtent_;
+        begin.clearValueCount=2;begin.pClearValues=clear;
+        vkCmdBeginRenderPass(command,&begin,VK_SUBPASS_CONTENTS_INLINE);
+    }
+    VkSampleCountFlagBits Samples() const {return selectedTarget_||nativeUi_?VK_SAMPLE_COUNT_1_BIT:mainSamples_;}
     VkRenderPass ActivePass() const {
         if (!active_ || !renderPass_) throw std::logic_error("no active Vulkan render pass");
         return resumedPass_ ? resumedPass_ : renderPass_;
@@ -295,7 +332,7 @@ public:
     }
     VkRect2D Viewport() const {return ViewportForExtent(Extent());}
     VkRect2D ProjectionViewport() const {
-        const auto extent=active_?frameExtent_:(selectedTarget_?selectedTarget_->extent():host_.extent());
+        const auto extent=selectedTarget_?selectedTarget_->extent():host_.extent();
         if(!extent.width || !extent.height)throw std::logic_error("projection viewport is unavailable");
         return ViewportForExtent(extent);
     }
@@ -350,7 +387,7 @@ private:
     VkRenderPass RenderPass(bool resume) {
         const auto colorFormat=selectedTarget_?selectedTarget_->colorFormat():host_.format();
         const auto depthFormat=selectedTarget_?selectedTarget_->depthFormat():depthFormat_;
-        const auto key=std::tuple{colorFormat,depthFormat,selectedTarget_!=nullptr,resume,Samples()};
+        const auto key=std::tuple{colorFormat,depthFormat,selectedTarget_!=nullptr,resume,nativeUi_,Samples()};
         auto& pass=renderPasses_[key];
         if(!pass)pass=CreateRenderPass(resume);
         return pass;
@@ -362,10 +399,11 @@ private:
         auto& color=attachments[0];
         color.format=selectedTarget_?selectedTarget_->colorFormat():host_.format();
         color.samples=samples;
-        color.loadOp=resume?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_CLEAR;
+        color.loadOp=(resume || nativeUi_)?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         color.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;color.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        color.initialLayout=resume?kMainImageLayout:VK_IMAGE_LAYOUT_UNDEFINED;
+        color.initialLayout=resume?kMainImageLayout:
+            (nativeUi_?VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED);
         color.finalLayout=selectedTarget_?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:kMainImageLayout;
         auto& depth=attachments[1];
         depth.format=selectedTarget_?selectedTarget_->depthFormat():depthFormat_;
@@ -435,6 +473,25 @@ private:
         return caps.sampleCounts;
     }
     void CreateMainAttachments() {
+        const auto display=host_.extent();
+        appliedRequest_=requestedScale_;
+        sceneExtent_=display;
+        if(requestedScale_!=100 && CanUpscale(host_)){
+            const auto scaled=SceneExtent(display,requestedScale_);
+            if(scaled.width!=display.width || scaled.height!=display.height){
+                try {
+                    CreateAttachment(scratch_,host_.format(),
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,0,scaled,VK_SAMPLE_COUNT_1_BIT);
+                    sceneExtent_=scaled;
+                } catch(const std::runtime_error&){
+                    scratch_.Release(host_.device()); // insufficient memory: use the native path
+                }
+            }
+        }
+        CreateDepthAndSamples();
+        if(reportScale_)reportScale_(scratch_.image?requestedScale_:100,sceneExtent_,display);
+    }
+    void CreateDepthAndSamples() {
         for (auto format : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D16_UNORM}) {
             VkFormatProperties props{}; vkGetPhysicalDeviceFormatProperties(host_.physicalDevice(),format,&props);
             if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {depthFormat_=format; break;}
@@ -453,11 +510,17 @@ private:
             if(samples!=VK_SAMPLE_COUNT_1_BIT && (samples>requestedSamples_ || !(mask&samples)))continue;
             mainSamples_=samples;
             try {
-                CreateAttachment(depth_,depthFormat_,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,VK_IMAGE_ASPECT_DEPTH_BIT);
+                const auto full=host_.extent();
+                CreateAttachment(depth_,depthFormat_,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT,samples==VK_SAMPLE_COUNT_1_BIT?full:sceneExtent_,samples);
+                if(scratch_.image && samples!=VK_SAMPLE_COUNT_1_BIT)
+                    CreateAttachment(uiDepth_,depthFormat_,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                     VK_IMAGE_ASPECT_DEPTH_BIT,full,VK_SAMPLE_COUNT_1_BIT);
                 if(samples!=VK_SAMPLE_COUNT_1_BIT)
-                    CreateAttachment(msaaColor_,host_.format(),VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
+                    CreateAttachment(msaaColor_,host_.format(),VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,VK_IMAGE_ASPECT_COLOR_BIT,sceneExtent_,samples);
             }catch(const std::runtime_error&){
                 depth_.Release(host_.device());
+                uiDepth_.Release(host_.device());
                 msaaColor_.Release(host_.device());
                 if(samples==VK_SAMPLE_COUNT_1_BIT)throw;
                 continue;
@@ -466,10 +529,11 @@ private:
             return;
         }
     }
-    void CreateAttachment(Attachment& out,VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect) {
-        const auto extent=host_.extent(); VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    void CreateAttachment(Attachment& out,VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect,
+                          VkExtent2D extent,VkSampleCountFlagBits samples) {
+        VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         image.imageType=VK_IMAGE_TYPE_2D; image.format=format; image.extent={extent.width,extent.height,1};
-        image.mipLevels=1; image.arrayLayers=1; image.samples=mainSamples_; image.tiling=VK_IMAGE_TILING_OPTIMAL;
+        image.mipLevels=1; image.arrayLayers=1; image.samples=samples; image.tiling=VK_IMAGE_TILING_OPTIMAL;
         image.usage=usage; image.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
         Check(vkCreateImage(host_.device(),&image,nullptr,&out.image),"create attachment image");
         VkMemoryRequirements req{}; vkGetImageMemoryRequirements(host_.device(),out.image,&req);
@@ -483,6 +547,7 @@ private:
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocation.allocationSize=req.size; allocation.memoryTypeIndex=index;
         Check(vkAllocateMemory(host_.device(),&allocation,nullptr,&out.memory),"allocate attachment memory");
         Check(vkBindImageMemory(host_.device(),out.image,out.memory,0),"bind attachment memory");
+        if(!aspect)return; // transfer-only scratch needs no image view
         VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image=out.image; view.viewType=VK_IMAGE_VIEW_TYPE_2D;
         view.format=format; view.subresourceRange={aspect,0,1,0,1};
         Check(vkCreateImageView(host_.device(),&view,nullptr,&out.view),"create attachment view");
@@ -491,6 +556,11 @@ private:
         for(const auto& entry:swapchainFramebuffers_)
             if(entry.second)vkDestroyFramebuffer(host_.device(),entry.second,nullptr);
         swapchainFramebuffers_.clear();
+        for(const auto& entry:uiFramebuffers_)
+            if(entry.second)vkDestroyFramebuffer(host_.device(),entry.second,nullptr);
+        uiFramebuffers_.clear();
+        uiDepth_.Release(host_.device());
+        scratch_.Release(host_.device());
         depth_.Release(host_.device());
         msaaColor_.Release(host_.device());
         depthFormat_=VK_FORMAT_UNDEFINED;
@@ -505,11 +575,16 @@ private:
     VulkanRenderTexture* selectedTarget_{};VkExtent2D frameExtent_{};
     bool aspect4x3_{};
     VkRenderPass renderPass_{},resumedPass_{}; VkFramebuffer framebuffer_{};
-    std::map<std::tuple<VkFormat,VkFormat,bool,bool,VkSampleCountFlagBits>,VkRenderPass> renderPasses_;
+    std::map<std::tuple<VkFormat,VkFormat,bool,bool,bool,VkSampleCountFlagBits>,VkRenderPass> renderPasses_;
     std::map<VkImageView,VkFramebuffer> swapchainFramebuffers_;
     VkFramebuffer offscreenFramebuffer_{};
     VkFormat depthFormat_{};
-    Attachment depth_,msaaColor_;
+    Attachment depth_,msaaColor_,scratch_,uiDepth_;
+    std::map<VkImageView,VkFramebuffer> uiFramebuffers_;
+    VkExtent2D sceneExtent_{};
+    unsigned requestedScale_{100},appliedRequest_{100};
+    bool nativeUi_{};
+    std::function<void(unsigned,VkExtent2D,VkExtent2D)> reportScale_;
     VkSampleCountFlagBits mainSamples_=VK_SAMPLE_COUNT_1_BIT;
     unsigned requestedSamples_{};
     std::function<void(unsigned,unsigned)> reportSamples_;
@@ -527,6 +602,17 @@ private:
 };
 }
 std::unique_ptr<portable::RenderDevice> CreateRenderDevice(Host& host) {return std::make_unique<Device>(host);}
+void ConfigureRenderScale(portable::RenderDevice& device,unsigned percent,
+                          std::function<void(unsigned,VkExtent2D,VkExtent2D)> report) {
+    auto* native=dynamic_cast<Device*>(&device);
+    if(!native)throw std::invalid_argument("render device is not a Vulkan device");
+    native->ConfigureScale(percent,std::move(report));
+}
+void BeginNativeUi(portable::RenderDevice& device) {
+    auto* native=dynamic_cast<Device*>(&device);
+    if(!native)throw std::invalid_argument("render device is not a Vulkan device");
+    native->BeginUi();
+}
 void ConfigureMainSamples(portable::RenderDevice& device,unsigned requested,std::function<void(unsigned,unsigned)> report) {
     auto* native=dynamic_cast<Device*>(&device);
     if(!native)throw std::invalid_argument("render device is not a Vulkan device");

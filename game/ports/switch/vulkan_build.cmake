@@ -25,6 +25,8 @@ include(../../app/sdl/global_state.cmake)
 include(../../app/sdl/vulkan_player.cmake)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../launcher/build_info.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../../../tools/portable/switch_capture.cmake")
+option(PAL4_SWITCH_DEV_CONTROL "Enable Switch-only P4Dev UDP control in the player" OFF)
+option(PAL4_SWITCH_BENCHMARK "Build isolated SD import and presentation tests instead of a player release" OFF)
 
 function(pal4_add_switch_vulkan_game)
     pal4_add_sdl_global_state(SDL2::SDL2)
@@ -37,11 +39,21 @@ function(pal4_add_switch_vulkan_game)
     set(PAL4_USE_MIXER_MOVIES ON)
     pal4_add_sdl_vulkan_player(pal4_switch_vulkan_game)
     set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../..")
+    include("${root}/launcher/core/lan/lan.cmake")
+    pal4_add_lan(pal4_switch_vulkan_game)
     set(switch_icon "${root}/assets/branding/openpal4.jpg")
     target_include_directories(pal4_switch_vulkan_game PRIVATE "${root}" "${root}/game")
+    if(PAL4_SWITCH_BENCHMARK)
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dev_launcher/bench/benchmark.cmake")
+    else()
+        target_sources(pal4_switch_vulkan_game PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
+            "${root}/launcher/ports/switch/debug_overlay.cpp")
+        if(PAL4_SWITCH_DEV_CONTROL)
+            set_property(SOURCE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
+                APPEND PROPERTY COMPILE_DEFINITIONS PAL4_SWITCH_DEV_CONTROL=1)
+        endif()
+    endif()
     target_sources(pal4_switch_vulkan_game PRIVATE
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
-        "${root}/launcher/ports/switch/debug_overlay.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/error_recovery.cpp"
         "${root}/launcher/ports/switch/launcher.cpp"
         "${root}/launcher/ports/switch/switch_update.cpp"
@@ -77,8 +89,20 @@ function(pal4_add_switch_vulkan_game)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/ISRG_Root_X1.pem"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/certs/ISRG_Root_X2.pem")
     set(nacp "${shader_dir}/pal4_vulkan.nacp")
-    set(nro "${shader_dir}/pal4_vulkan.nro")
-    pal4_create_capture_nacp("${nacp}" "PAL4 Vulkan" "OpenPAL4" "${switch_game_version}")
+    if(PAL4_SWITCH_BENCHMARK)
+        set(nro "${shader_dir}/player.nro")
+        set(nacp "${shader_dir}/bench_player.nacp")
+        pal4_create_capture_nacp("${nacp}" "OpenPAL4 QA Player" "OpenPAL4" "${switch_game_version}")
+    elseif(PAL4_SWITCH_DEV_CONTROL)
+        # Keep the developer binary out of the public packager, including
+        # when toggling this option in an existing build directory.
+        set(nro "${shader_dir}/pal4_vulkan_dev.nro")
+        set(nacp "${shader_dir}/pal4_vulkan_dev.nacp")
+        pal4_create_capture_nacp("${nacp}" "OpenPAL4 Dev Player" "OpenPAL4" "${switch_game_version}")
+    else()
+        set(nro "${shader_dir}/pal4_vulkan.nro")
+        pal4_create_capture_nacp("${nacp}" "PAL4 Vulkan" "OpenPAL4" "${switch_game_version}")
+    endif()
     add_custom_command(OUTPUT "${nro}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${romfs}/shaders"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${romfs}/certs"
@@ -90,6 +114,10 @@ function(pal4_add_switch_vulkan_game)
         DEPENDS pal4_switch_vulkan_game "${nacp}" "${switch_icon}" ${shader_files} ${tls_roots}
         VERBATIM)
     add_custom_target(pal4_switch_vulkan_nro DEPENDS "${nro}")
+    if(PAL4_SWITCH_BENCHMARK)
+        add_dependencies(pal4_switch_vulkan_nro pal4_switch_bench_hub_nro)
+        return()
+    endif()
 
     # Existing HOME icons request this legacy filename, not the game's NRO.
     # Send both paths to one updatable launcher without embedding a second copy.

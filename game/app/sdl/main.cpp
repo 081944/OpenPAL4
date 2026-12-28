@@ -19,6 +19,12 @@
 #include "../../ports/switch/tap_events.h"
 #include "../../ports/switch/shadow_queue.h"
 #include "buffered_player_diagnostics.h"
+#ifdef PAL4_SWITCH_BENCHMARK
+#include "../../ports/switch/dev_launcher/bench/camera_sweep.h"
+#include "../../ports/switch/dev_launcher/bench/scene_view_trace.h"
+#include "../../ports/switch/dev_launcher/bench/survey_runtime.h"
+#include <switch/arm/counter.h>
+#endif
 #include "vulkan_dff_merge_stats.h"
 #include "atomic_submission.h"
 #endif
@@ -91,6 +97,7 @@
 #include "sdl_global_state.h"
 #include "core/session/story_synchronizer.h"
 #include "media/audio/audio.h"
+#include "media/audio/music_asset.h"
 #include "audio_bindings.h"
 #include "frame_platform.h"
 #include "graphics_context.h"
@@ -169,7 +176,7 @@
 #include <stdexcept>
 #include <system_error>
 #include "player_host.h"
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(PAL4_SWITCH_BENCHMARK)
 #define PAL4_SWITCH_LAUNCHER_OVERLAY 1
 #include "../../../launcher/ports/switch/debug_overlay.h"
 #include "core/session/android_party_debug.h"
@@ -328,6 +335,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
     }catch(...){SDL_Quit();throw;}
     auto* window=graphicsContext->Window();
+    if(window)host.SetWindowIcon(window);
     SdlCombatPointerCommandDispatchHook combat_pointer_dispatch(window, true);
 #if PAL4_SDL_DESKTOP_INPUT
     bool keyboardMouse=true;
@@ -369,9 +377,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
         vulkanPlatform=std::make_unique<pal4::vulkan::SdlPlayerPlatform>(window,vertexShader,
             fragmentShader,uiAssets,playerLog.Ui(),uiReader,renderPreferences);
+        const auto renderScale=o.renderScalePercent.value_or(renderPreferences.renderScalePercent);
+        pal4::vulkan::ConfigureRenderScale(vulkanPlatform->Backend().device(),renderScale,
+            [&](unsigned active,VkExtent2D scene,VkExtent2D output){
+                h.trace<<"render_scale_percent="<<active<<" scene="<<scene.width<<"x"<<scene.height
+                       <<" output="<<output.width<<"x"<<output.height<<std::endl;
+            });
         h.trace<<"display fps_limit="<<renderPreferences.frameRateLimit
                <<" anisotropy="<<renderPreferences.anisotropy
                <<" render_distance="<<renderPreferences.renderDistance
+               <<" render_scale_percent="<<renderScale
                <<" active="<<vulkanPlatform->NativeHost().sceneAnisotropy()<<std::endl;
 #if defined(__ANDROID__) || defined(__APPLE__)
         pal4::vulkan::ConfigureMainSamples(vulkanPlatform->Backend().device(),o.samples,
@@ -503,6 +518,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             unsigned testJumpPhase{},testJumpHoldFrames{};std::ofstream testJumpTrace;
             bool jumpSpaceHeld{};
             bool gamepadJumpHeld{};
+#ifdef PAL4_SWITCH_BENCHMARK
+            bool previousFastStory{},previousFastMovie{};
+#endif
 #ifdef PAL4_GAME_PANEL
             pal4::sdl_game::StoryAutoAdvance storyAutoAdvance;
             bool previousStoryPanelSpeed=false;
@@ -633,6 +651,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #else
                 pal4::vulkan::SaveRenderPreferences(o.save_root,requested);
 #endif
+                if(!o.renderScalePercent)
+                    pal4::vulkan::ConfigureRenderScale(vulkanPlatform->Backend().device(),requested.renderScalePercent);
             });
 #if defined(__ANDROID__) || defined(PAL4_IOS)
             playerOptions.ConfigureVirtualPad(host.ForceVirtualPad(),[&host](bool value){host.SaveForceVirtualPad(value);});
@@ -662,7 +682,12 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
             bool stopStoryAfterGameOver{};
             const auto playMenuMusic=[&]{
-                try{std::ifstream input(ResolveOriginalPath(o.data/"Music/p01-1.smp"),std::ios::binary);if(!input)throw std::runtime_error("menu music package missing");PackageReader p(input);MusicPlayback m;m.member="p01-1.mp3";m.loop=true;m.fade_in_seconds=3;menu_audio=std::make_unique<Audio>(MakeAudioBindings(h));menu_audio->PlayMusic(p.Read(m.member),m);}
+                try{
+                    MusicPlayback m;m.member="p01-1.mp3";m.loop=true;m.fade_in_seconds=3;
+                    auto bytes=MusicLibrary{}.Read(o.data,m.member);
+                    menu_audio=std::make_unique<Audio>(MakeAudioBindings(h));
+                    menu_audio->PlayMusic(std::move(bytes),m);
+                }
                 catch(const std::exception& e){h.trace<<"menu audio: "<<e.what()<<std::endl;menu_audio.reset();}
             };
             if(!o.continue_background)playMenuMusic();
@@ -1252,6 +1277,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             while(running && host.Poll(h.trace)){
                 if(h.recovery && host.ConsumeBackgroundSaveRequest())background.Request(saveBackground);
                 profile::FrameScope frameProfile;
+#ifdef PAL4_SWITCH_BENCHMARK
+                if(auto* trial=pal4::switch_game::bench::activeSurvey)trial->Step(h);
+#endif
                 pal4::vulkan::SetVulkanReducedDetail(vulkanPlatform->Backend(),playerOptions.ReducedDetail());
                 // Camera projections track the output aspect while preserving
                 // the 600-unit reference height used by gameplay overlays.
@@ -3438,7 +3466,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         !(h.interaction_hints && h.interaction_hints->View().visible) &&
                         media && !media->PlayingMovie();
                 };
+#ifdef PAL4_SWITCH_BENCHMARK
+                // QA uses the ordinary X dialogue path, not a held HID button:
+                // X would skip a movie or trigger a different field action.
+                const auto* surveyForSpeed=pal4::switch_game::bench::activeSurvey;
+                const bool qaStorySpeed=!surveyForSpeed || !surveyForSpeed->Capturing();
+                const bool gamepadStorySpeed=qaStorySpeed && storySpeedAvailable();
+#else
                 const bool gamepadStorySpeed=x && storySpeedAvailable();
+#endif
 #ifdef PAL4_GAME_PANEL
                 const bool storySpeedVisible=storySpeedAvailable();
                 panelControls.PresentStorySpeed(storySpeedVisible);
@@ -3995,6 +4031,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 if(desiredCursor!=cursorVisibility && SDL_ShowCursor(desiredCursor)>=0)
                     cursorVisibility=desiredCursor;
 #endif
+#ifdef PAL4_SWITCH_BENCHMARK
+                if(auto* trial=pal4::switch_game::bench::activeSurvey)trial->Steer(h,ix,iy);
+#endif
                 if(minigameInput){ix=iy=0.f;interaction=false;confirm=back=false;}
                 h.movement_input_gate.Apply(ix,iy,h.input_x,h.input_y);if(!statusModalInput && !statusVisible())SetChapterInteractionInput(h,interaction || (key_a && !minigameInput && !system_input
                     && !choice_input && !story_choice_input && !world_map_input && !save_point_input
@@ -4002,6 +4041,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #if PAL4_MODERN_GAMEPAD
                 auto rightX=minigameInput?0.f:controller.Axis(SDL_CONTROLLER_AXIS_RIGHTX,2);
                 auto rightY=minigameInput?0.f:-controller.Axis(SDL_CONTROLLER_AXIS_RIGHTY,3);
+#ifdef PAL4_SWITCH_BENCHMARK
+                if(const auto* sweep=pal4::switch_game::bench::activeSweep){rightX=sweep->Axis();rightY=0;}
+                if(const auto* survey=pal4::switch_game::bench::activeSurvey)survey->Camera(rightX,rightY);
+#endif
                 const auto camera=ModernGamepadCameraDelta(rightX,rightY,dt);
                 h.camera_yaw_input+=camera[0];h.camera_pitch_input+=camera[1];
 #endif
@@ -4294,6 +4337,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         return (gamepadStorySpeed && available) || (storyPanelSpeed && panelSpeedRequested(available));
                     };
                     const bool fastForward=(gamepadStorySpeed || storyPanelSpeed) && stillFastForwarding();
+#elif defined(PAL4_SWITCH_BENCHMARK)
+                    const bool fastForward=gamepadStorySpeed && storySpeedAvailable();
+                    const bool fastMovie=qaStorySpeed && media->PlayingMovie();
+                    media->SetMovieSpeed(fastMovie?10.0:1.0);
+                    if(fastForward!=previousFastStory || fastMovie!=previousFastMovie) {
+                        h.trace<<"QA story speed="<<(fastForward || fastMovie ? 10 : 1)
+                               <<" movie="<<fastMovie<<" tick="<<armGetSystemTick()<<'\n';
+                        previousFastStory=fastForward;
+                        previousFastMovie=fastMovie;
+                    }
 #else
                     const bool fastForward=gamepadStorySpeed;
 #endif
@@ -4314,6 +4367,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     for(unsigned step=0;step<simulationSteps;++step){
 #if PAL4_SDL_DESKTOP_INPUT
                         if(step && fastForward && !keyboardSpeed && !storySpeedAvailable()) break;
+#elif defined(PAL4_SWITCH_BENCHMARK)
+                        if(step && fastForward && !storySpeedAvailable()) break;
 #endif
 #if defined(__ANDROID__) || defined(PAL4_IOS)
                         if(step && fastForward && !stillFastForwarding())break;
@@ -4506,6 +4561,17 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         if(h.arena && uiFrames.DrawInsideScene()){
                             DrawChapter(h,gameElapsed,presenter.RenderWidth(),presenter.RenderHeight(),[&](RenderDevice&){
                             profile::Scope composition("scene.compose");
+#ifdef PAL4_SWITCH_BENCHMARK
+                            {
+                                const auto area=pal4::vulkan::ActiveViewport(backend->device());
+                                const auto target=pal4::vulkan::ActiveExtent(backend->device());
+                                const auto native=pal4::switch_game::bench::sceneViews.Observe(
+                                    area.offset.x,area.offset.y,area.extent.width,area.extent.height,target.width,target.height);
+                                if(auto* survey=pal4::switch_game::bench::activeSurvey)survey->ObserveViewport(native);
+                            }
+                            if(auto* sweep=pal4::switch_game::bench::activeSweep; sweep && h.game_camera)
+                                sweep->Observe(h.game_camera->Pose().forward,h.controller.State().enabled);
+#endif
 #ifdef __SWITCH__
                             if(!o.test_no_scene_retain)
 #endif
@@ -4900,6 +4966,11 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 }
                 ++frames;
                 if(!started && menu)host.PresentedTitle(h.trace);
+#ifdef PAL4_SWITCH_BENCHMARK
+                if(auto* trial=pal4::switch_game::bench::activeSurvey)
+                    trial->Presented(h,host,rmlCombatFactory.get());
+                else
+#endif
                 if(started && h.arena && h.application_states && h.application_states->CurrentStateId()==1u)
                     host.PresentedScene(h.arena->description.world,h.arena->description.scene,h.game_globals[0],
                                         h.controller.State().enabled,h.trace);
@@ -5110,6 +5181,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         if(o.test_live_teleport)
                             trace<<",\"field_leader\":{\"slot\":"<<h.players.Leader()
                                 <<",\"hp\":"<<player.progress.hp
+                                <<",\"rage\":"<<player.progress.rage
                                 <<",\"max_hp\":"<<player.progress.effective.core[0]<<'}';
                         trace<<",\"objects\":";
                         h.scene_objects->WriteReport(trace);trace<<"}\n";

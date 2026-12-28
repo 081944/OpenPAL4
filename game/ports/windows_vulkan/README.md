@@ -8,12 +8,27 @@ selected original `gamedata` directory per user and starts the existing player
 with that directory; it does not import a `pal4data` package. Any command-line
 arguments bypass the launcher unchanged, including automated and hidden runs.
 The settings button opens the existing title settings screen directly.
+Use **渲染缩放** there to set the 3D scene to 50%, 67%, 75%, 85% or 100%
+of each output dimension. The default is 100%; UI resolution is unchanged.
+The player stores this in `pal4-render.cfg` alongside the selected `gamedata`
+directory. Applying a title-screen change does not require a restart. For one launch,
+`--render-scale-percent 75` overrides `PAL4_RENDER_SCALE_PERCENT`, which in
+turn overrides the saved setting. The separate `render-scale` case in
+`run_title_suite.ps1` checks the effective startup value in `runtime.log`;
+it does not measure scene resolution or frame rate.
+
 The independent `单独导入存档` action accepts `.pal4save` without requiring installed
 game resources. Its displayed destination is the selected `gamedata` directory's
 parent `save` directory, matching the normal player launch. Existing slots are
 skipped by default. The import confirmation shows the destination and offers
 an explicit overwrite option that first backs up conflicts.
 The game cannot be started while an import is in progress.
+For LAN transfers open **数据与存档 → 局域网共享与存档同步**. The left panel
+controls sharing and automatic save sync. Discover peers in the right panel,
+or enter an IPv4 address. Check all six digits on both devices before confirming;
+Esc rejects a pairing request. A paired peer must enable game data sharing
+before you can download from it. The transfer strip shows progress and lets
+you cancel. Keep both launchers open for automatic save synchronization.
 The launcher uses the shared home layout without loading game assets.
 The appearance button cycles through system (default), light and dark. The
 launcher stores that choice independently as the per-user DWORD
@@ -52,11 +67,21 @@ The Windows updater uses `PAL4_LAUNCHER_VERSION` to compare the installed port v
 [the CNB manifest](https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/updates/windows.json).
 Both manifest and package requests fall back to GitHub. See [publishing](../../../docs/release/CNB_RELEASE.md).
 An available update is indicated on the launcher by an icon next to the version. Click the version to recheck, or
-click the icon for notes. Explicit confirmation in the details view starts
-a streaming download with progress. The staged file is read back and checked
-against its declared size and SHA-256 before it is made available in the user's
-temporary directory. The installer waits for the current launcher to exit, replaces only the packaged files,
-rolls back failed file replacements and restarts the launcher. HTTPS redirects are limited to the matching CNB or GitHub
+click the icon for notes. **下载并安装** authorizes download, installation and
+launcher restart in one click. Percentage changes repaint only the buffered
+progress strip, not the notes or the rest of the window. Closing during the
+download cancels it. The staged ZIP is checked against the declared size and
+SHA-256 before the launcher hands off to its embedded Windows PowerShell helper.
+The helper waits for exit, verifies the same ZIP again under a read lock and
+extracts only the flat Windows release file set to a private staging directory
+beside the executable. It backs up replaced files, starts the updated launcher
+without arguments and rolls back on replacement or process creation failure.
+Unlisted files, saves, game data and preferences are not installed or removed.
+Keep the standard executable name and use a writable install directory. No
+elevation is requested. Failure messages identify the retained ZIP and, if
+rollback was incomplete, the backup directory. Launchers through 0.1.1 still
+require one manual installation to acquire this behavior.
+HTTPS redirects are limited to the matching CNB or GitHub
 release-attachment endpoints; untrusted destinations are rejected.
 The [shared Vulkan backend](../../render/vulkan/) contains the SDL Vulkan
 integration, librw submission bridge, portable scene adapter and RmlUi host.
@@ -96,6 +121,22 @@ For automated Windows `--play` tests, enumerate the current monitors first,
 select an actual 3840×2160 mode, set `PAL4_TEST_DISPLAY=1`, and clear any
 inherited monitor choice in the private test profile. This variable enables
 the policy; it is not a display index. Normal play uses the player's choice.
+
+### Transient geometry uploads
+
+Windows uses the Vulkan backend's mapped upload pages for vertex, index and
+skin palette data. Reuse is bounded by the completed submission slot. The
+previous pool keyed each allocation by draw ordinal and usage. A change in
+draw order could cause thousands of allocation replacements even with a
+stationary camera. Do not treat a fixed character position as fixed draw order.
+
+For regression, use an isolated copy of a Q02 save and compare two cases:
+hold the camera at yaw 43°, pitch −3.25° while the party idles, then run a
+separate hidden `--test-scene-camera-sweep --profile-frames --test-seconds 90`
+with the same save. Check frame intervals in `test-scene-camera-sweep.jsonl`,
+not just average FPS. The local measurements（内部资料）
+include the allocation counts and test conditions. The atomic draw test checks
+page sharing, offsets and reuse with GPU readback.
 
 The Windows, desktop Linux, Switch, and Android VK players compile the same SDL game loop via
 `game/app/sdl/vulkan_player.cmake`. The `PlayerHost` interface provides storage and

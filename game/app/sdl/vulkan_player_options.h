@@ -12,7 +12,7 @@ namespace pal4::sdl_game {
 class VulkanPlayerOptions final {
 public:
     using ApplyAudio = std::function<void(float music,float sound)>;
-    // Distance applies live; FPS and filtering apply at startup. Hide rows without a save owner.
+    // Distance and scene scale apply live; FPS and filtering apply at startup.
     void ConfigureRendering(vulkan::RenderPreferences,std::function<void(vulkan::RenderPreferences)> save);
     void ConfigureVirtualPad(bool force,std::function<void(bool)> save);
     bool ForceVirtualPad() const noexcept { return force_virtual_pad_; }

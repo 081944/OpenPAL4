@@ -2,7 +2,7 @@ package org.pal4.port;
 
 import java.net.URL;
 
-public final class AndroidUpdateGiteeContract {
+public final class AndroidUpdateSourceContract {
     private static final String FILE = "OpenPAL4-Android-0.1.5-arm64-update.apk";
 
     private static void rejectIndex(String json) throws Exception {

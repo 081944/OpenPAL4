@@ -41,7 +41,7 @@ class AltSourceTest(unittest.TestCase):
         app, = source["apps"]
         build, = app["versions"]
         self.assertEqual(app["bundleIdentifier"], "org.openpal4.ios")
-        self.assertEqual(app["iconURL"], "https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/main/game/ports/common/res/drawable-xxxhdpi/ic_launcher_photo.png")
+        self.assertEqual(app["iconURL"], "https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/main/assets/branding/openpal4-ios.png")
         self.assertEqual((build["version"], build["buildVersion"]), ("0.1.27", "28"))
         self.assertEqual(build["date"], "2026-12-23")
         self.assertEqual(build["minOSVersion"], "15.0")
@@ -58,7 +58,7 @@ class AltSourceTest(unittest.TestCase):
         source = json.loads(make_update.generate_alt_source(self.file, self.update, "github", self.day))
         self.assertEqual(source["website"], "https://github.com/betesla/OpenPAL4")
         app, = source["apps"]
-        self.assertEqual(app["iconURL"], "https://raw.githubusercontent.com/betesla/OpenPAL4/main/game/ports/common/res/drawable-xxxhdpi/ic_launcher_photo.png")
+        self.assertEqual(app["iconURL"], "https://raw.githubusercontent.com/betesla/OpenPAL4/main/assets/branding/openpal4-ios.png")
         self.assertEqual(app["versions"][0]["downloadURL"],
                          f"https://github.com/betesla/OpenPAL4/releases/download/ios-v0.1.27-c28/{self.file.name}")
 

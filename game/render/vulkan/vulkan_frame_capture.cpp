@@ -220,13 +220,13 @@ struct SceneImage {
 #endif
 }
 struct PendingFrameCapture::Impl {
-    Host& host;VkRect2D area;VkExtent2D extent;VkFormat format;bool bgra;int width,height;Buffer readback;bool recorded{};
+    Host& host;VkRect2D area,outputArea;VkExtent2D extent;VkFormat format;bool bgra;int width,height;Buffer readback;bool recorded{};
     std::vector<std::uint8_t> pixels;
 #if defined(__SWITCH__) || defined(PAL4_TEST_GPU_SCENE_CAPTURE)
     SceneImage scene;
     bool recordedImage{};
 #endif
-    Impl(Host& h,portable::RenderDevice& device,int w,int hgt):host(h),area(ActiveViewport(device)),extent(h.extent()),
+    Impl(Host& h,portable::RenderDevice& device,int w,int hgt):host(h),area(ActiveViewport(device)),outputArea(ProjectionViewport(device)),extent(h.extent()),
         format(h.format()),
         bgra(h.format()==VK_FORMAT_B8G8R8A8_UNORM||h.format()==VK_FORMAT_B8G8R8A8_SRGB),width(w),height(hgt),readback{h}{
         if(w<=0||hgt<=0||!host.currentImage())throw std::logic_error("capture requires an active swapchain frame");
@@ -258,14 +258,16 @@ bool PendingFrameCapture::PrepareReuse(portable::RenderDevice& device){
     auto& s=*impl_;
     const auto extent=s.host.extent();
     if(extent.width!=s.extent.width || extent.height!=s.extent.height || s.format!=s.host.format())return false;
-    s.area=ActiveViewport(device);
+    s.area=ActiveViewport(device);s.outputArea=ProjectionViewport(device);
     CaptureSize(s.extent,s.area,s.width,s.height);
     s.recorded=false;
     s.pixels.clear();
     return true;
 }
 void PendingFrameCapture::Record(bool resumeAttachments){
-    auto& s=*impl_;if(s.recorded||!s.host.currentImage())throw std::logic_error("invalid pending capture record");const auto command=s.host.commandBuffer();
+    auto& s=*impl_;
+    if(!resumeAttachments)s.area=s.outputArea; // native scene + UI after composition
+    if(s.recorded||!s.host.currentImage())throw std::logic_error("invalid pending capture record");const auto command=s.host.commandBuffer();
 #if defined(__SWITCH__) || defined(PAL4_TEST_GPU_SCENE_CAPTURE)
     s.recordedImage=resumeAttachments && s.scene.image;
     if(s.recordedImage){
@@ -311,7 +313,8 @@ std::vector<std::uint8_t> PendingFrameCapture::Complete(){
 }
 std::vector<std::uint8_t> CaptureAndPresent(Host& host,portable::RenderDevice& device,int width,int height){
     if(width<=0||height<=0||!IsFrameActive(device)||!host.currentImage())throw std::logic_error("capture requires an active swapchain frame");
-    const auto area=ActiveViewport(device);const auto extent=host.extent();const auto format=host.format();
+    // endFrame expands even a scene without UI before we read the swapchain.
+    const auto area=ProjectionViewport(device);const auto extent=host.extent();const auto format=host.format();
     const bool bgra=format==VK_FORMAT_B8G8R8A8_UNORM||format==VK_FORMAT_B8G8R8A8_SRGB;
     const bool rgba=format==VK_FORMAT_R8G8B8A8_UNORM||format==VK_FORMAT_R8G8B8A8_SRGB;
     if(!bgra&&!rgba)throw std::logic_error("unsupported swapchain capture format");

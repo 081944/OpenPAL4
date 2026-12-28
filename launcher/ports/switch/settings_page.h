@@ -9,7 +9,9 @@ class SettingsPage {
     SettingsModel model=SettingsModel::Load(root);
     int cursor{};
     bool error{};
-    static HitBox Row(int i) { return {72,139+54*i,1136,49}; }
+    static constexpr int rowPitch=48;
+    static_assert(139+rowPitch*count<=579); // Keep the last touch target above the help line.
+    static HitBox Row(int i) { return {72,139+rowPitch*i,1136,rowPitch-5}; }
     void Change(int direction) {
         try {
             model.Change(static_cast<Setting>(cursor),direction,root);
@@ -37,13 +39,14 @@ public:
         const auto& l=model.local;
         const auto& r=model.render;
         constexpr std::array<const char*,count> labels{
-            "画质预设","帧率上限","各向异性过滤","渲染距离","显示帧率","帧率曲线","游戏内调试菜单","自动更新"};
+            "画质预设","帧率上限","各向异性过滤","渲染距离","渲染缩放","显示帧率","帧率曲线","游戏内调试菜单","自动更新"};
         auto toggle=[](bool v){return v?"开启":"关闭";};
         const std::array<std::string,count> values{
             l.performance?"性能优先 · 关闭阴影":"原画质 · 开启阴影",
             r.frameRateLimit?std::to_string(r.frameRateLimit)+" FPS":"跟随系统",
             r.anisotropy==1?"关闭":std::to_string(r.anisotropy)+"×",
             std::to_string(r.renderDistance)+"×",
+            std::to_string(r.renderScalePercent)+"%",
             toggle(l.fps),toggle(l.graph),toggle(l.debug),toggle(l.autoUpdate)};
         for (int i=0;i<count;++i) {
             const auto b=Row(i);
@@ -53,8 +56,9 @@ public:
             s.text(b.x+b.w-26-s.measure(values[i],22),b.y+11,values[i],22,selected?s.colors.onPrimary:s.colors.accent);
         }
         constexpr std::array<const char*,count> help{
-            "固定 1280 × 720。关闭阴影可减轻负载。","系统同步仍然生效，游戏实际帧率取决于场景负载。",
+            "关闭阴影可减轻负载，不会更改渲染缩放。","系统同步仍然生效，游戏实际帧率取决于场景负载。",
             "提高斜视纹理清晰度，实际倍率受设备限制。","距离越远，场景绘制开销越高。",
+            "降低 3D 场景分辨率可减轻负载，界面保持原分辨率。默认 100%。",
             "以实际呈现的帧数计算，每半秒更新一次。","保留最近约 30 秒的帧率变化。",
             "进入场景后按下右摇杆或点按调试按钮。加钱和属性变化会写入后续存档。",
             "启动检查发现新版后自动更新；关闭后仍可手动检查。"};

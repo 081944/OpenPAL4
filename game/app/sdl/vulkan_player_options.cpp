@@ -82,7 +82,8 @@ std::vector<portable::PlayerSettingOption> VulkanPlayerOptions::Read() const {
         rows.insert(rows.begin()+1,{
             RenderOption("FrameRateLimit","帧率上限",vulkan::FrameRateLimits,rendering_.frameRateLimit,"不限制"," FPS"),
             RenderOption("Anisotropy","各向异性过滤",vulkan::AnisotropyLevels,rendering_.anisotropy,"关闭","×"),
-            RenderOption("RenderDistance","渲染距离",vulkan::RenderDistanceLevels,rendering_.renderDistance,"1×","×")
+            RenderOption("RenderDistance","渲染距离",vulkan::RenderDistanceLevels,rendering_.renderDistance,"1×","×"),
+            RenderOption("RenderScalePercent","渲染缩放",RenderScaleLevels,rendering_.renderScalePercent,"50%","%")
         });
     }
     return rows;
@@ -109,6 +110,7 @@ void VulkanPlayerOptions::Apply(const std::vector<portable::PlayerSettingOption>
         else if(option.id=="FrameRateLimit")rendering.frameRateLimit=vulkan::FrameRateLimits[option.value];
         else if(option.id=="Anisotropy")rendering.anisotropy=vulkan::AnisotropyLevels[option.value];
         else if(option.id=="RenderDistance")rendering.renderDistance=vulkan::RenderDistanceLevels[option.value];
+        else if(option.id=="RenderScalePercent")rendering.renderScalePercent=RenderScaleLevels[option.value];
         else if(option.id=="ForceVirtualPad")forceVirtualPad=option.value!=0;
         else if(option.id=="ClipDistance"){clip=option.value;clipChanged=changed;}
     }

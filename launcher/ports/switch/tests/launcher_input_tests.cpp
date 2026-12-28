@@ -1,5 +1,6 @@
 #include "launcher/ports/switch/launch_policy.h"
 #include "launcher/ports/switch/launcher_tap.h"
+#include "launcher/ports/switch/lan_navigation.h"
 #include "launcher/ports/switch/package_selection.h"
 #include "launcher/ports/switch/pending_crash.h"
 #include "launcher/ports/switch/theme.h"
@@ -94,6 +95,32 @@ int main() {
     }
     assert(LauncherTap({ui::statusBox.x,ui::statusBox.y},Page::home,false,false).item == Item::help);
     assert(!Files(Page::manage) && !Scrollable(Page::manage));
+    static_assert(ManageStep(0,-1)==2 && ManageStep(2,1)==0 && ManageItem(2)==Item::lan);
+    static_assert(LanStep(0,0,-1)==6 && LanStep(0,-1,0)==2 && LanStep(8,1,0)==6);
+    const auto lanBox = ImportChoice(2);
+    assert(LauncherTap({lanBox.x,lanBox.y},Page::manage,false,false).item==Item::lan);
+    assert(LauncherTap({lanBox.x,lanBox.y},Page::manage,true,false).action==TapAction::none);
+    assert(!LanAvailable(LanAction::fetch,true,nullptr));
+    lan::State network;
+    network.peers={{"1","One","10.0.0.1",false},{"2","Two","10.0.0.2",true}};
+    assert(LanAvailable(LanAction::pair,true,&network.peers[0]));
+    assert(!LanAvailable(LanAction::sync,true,&network.peers[0]));
+    assert(LanAvailable(LanAction::fetch,true,&network.peers[1]));
+    assert(!LanAvailable(LanAction::fetch,false,&network.peers[1]));
+    assert(LanPeerIndex(network,"2")==1);
+    std::swap(network.peers[0],network.peers[1]);
+    assert(LanPeerIndex(network,"2")==0);
+    static_assert(LanPercent(0,0)==-1 && LanPercent(5,20)==25 && LanPercent(21,20)==100);
+    static_assert(LanPercent(UINT64_MAX,UINT64_MAX)==100);
+    static_assert(LanDigit(0).x + LanDigit(5).x + LanDigit(5).w == touchWidth);
+    static_assert(LanDigit(3).x - LanDigit(2).x > LanDigit(2).x - LanDigit(1).x);
+    for (int i=0;i<9;++i) {
+        const auto b=LanBox(i);
+        assert(b.x>=212 && b.x+b.w<=1208 && b.y>=289 && b.y+b.h<526);
+        for(int j=0;j<9;++j)
+            assert(Contains(LanBox(j),{b.x+b.w-1,b.y+b.h-1})==(i==j));
+        assert(LauncherTap({b.x,b.y},Page::lan,false,false).action==TapAction::none);
+    }
     for (int i = 0; i < 2; ++i) {
         const auto b = ImportChoice(i);
         assert(b.x==72 && b.y==214+i*126 && b.w==1136 && b.h==106);
@@ -162,7 +189,7 @@ int main() {
         assert(LauncherTap({115,670}, page, false, false).action == TapAction::confirm);
     assert(LauncherTap({1000,670}, Page::home, true, false).action == TapAction::back);
     for (auto page : {Page::home,Page::manage,Page::data,Page::saves,Page::settings,Page::details,Page::install,
-                      Page::replace,Page::about,Page::help,Page::crash}) {
+                      Page::replace,Page::about,Page::help,Page::crash,Page::lan}) {
         const Tap theme{ui::themeBox.x+1,ui::themeBox.y+1};
         assert(LauncherTap(theme,page,false,false).action == TapAction::theme);
         assert(LauncherTap(theme,page,true,false).action == TapAction::theme);

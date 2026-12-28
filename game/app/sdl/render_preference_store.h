@@ -28,11 +28,13 @@ inline RenderPreferences LoadRenderPreferencesOr(const std::filesystem::path& ro
     RenderPreferences value;
     std::string format;
     if(!(file>>format>>value.frameRateLimit>>value.anisotropy) || format!="PAL4Render1")return fallback;
-    // Older PAL4Render1 files stop after anisotropy. Ignore a malformed
-    // optional multiplier without losing the two existing preferences.
+    // Old PAL4Render1 files end after anisotropy or distance. Validate each
+    // optional column independently so an invalid scale never resets distance.
     std::string distance;
     if(file>>distance && distance.size()==1 && distance[0]>='0' && distance[0]<='9')
         value.renderDistance=static_cast<std::uint32_t>(distance[0]-'0');
+    std::string scale;
+    if(file>>scale)value.renderScalePercent=ParseRenderScalePercent(scale).value_or(100u);
     return value.Normalized();
 }
 inline RenderPreferences LoadRenderPreferences(const std::filesystem::path& root) {
@@ -45,7 +47,8 @@ inline void SaveRenderPreferences(const std::filesystem::path& root,RenderPrefer
     auto temp=path;temp+=".tmp";
     value=value.Normalized();
     std::ofstream file(temp,std::ios::trunc);
-    file<<"PAL4Render1 "<<value.frameRateLimit<<' '<<value.anisotropy<<' '<<value.renderDistance<<'\n';
+    file<<"PAL4Render1 "<<value.frameRateLimit<<' '<<value.anisotropy<<' '<<value.renderDistance
+        <<' '<<value.renderScalePercent<<'\n';
     file.close();
     if(!file)throw std::runtime_error("cannot write render settings");
 #ifdef __SWITCH__

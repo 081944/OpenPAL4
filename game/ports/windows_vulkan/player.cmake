@@ -19,10 +19,13 @@ target_sources(pal4-windows-vulkan PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../app/
 target_sources(pal4-windows-vulkan PRIVATE "${CMAKE_CURRENT_LIST_DIR}/player_host.cpp" "${CMAKE_CURRENT_LIST_DIR}/feedback_upload.cpp")
 set(_repo "${CMAKE_CURRENT_LIST_DIR}/../../..")
 set(_launcher "${_repo}/launcher")
+include("${_repo}/assets/branding/windows.cmake")
+pal4_windows_icon(pal4-windows-vulkan)
 include("${_launcher}/build_info.cmake")
 pal4_launcher_build_info(pal4-windows-vulkan)
 include("${_launcher}/ports/windows/windows_launcher.cmake")
 pal4_embed_windows_installer(pal4-windows-vulkan)
+pal4_windows_launcher_lan(pal4-windows-vulkan)
 target_sources(pal4-windows-vulkan PRIVATE
     "${_launcher}/ports/windows/launcher.cpp" "${_launcher}/ports/windows/jobs.cpp"
     "${_launcher}/ports/windows/crash.cpp" "${_launcher}/ports/windows/paint.cpp"

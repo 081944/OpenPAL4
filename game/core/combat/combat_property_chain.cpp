@@ -335,7 +335,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
             throw std::invalid_argument("foreign Combat property notification target");
         const auto table = memory.ReadDword(node);
         if (table == base_vtable) {
-            if (slot != 28u && slot != 32u && slot != 36u && slot != 40u && slot != 44u && slot != 48u && slot != 52u && slot != 56u && slot != 60u && slot != 64u && slot != 68u && slot != 72u && slot != 76u && slot != 80u && slot != 84u && slot != 88u && slot != 96u && slot != 100u && slot != 104u && slot != 108u)
+            if (slot != 28u && slot != 32u && slot != 36u && slot != 40u && slot != 44u && slot != 48u && slot != 52u && slot != 56u && slot != 60u && slot != 64u && slot != 68u && slot != 72u && slot != 76u && slot != 80u && slot != 84u && slot != 88u && slot != 92u && slot != 96u && slot != 100u && slot != 104u && slot != 108u)
                 throw std::invalid_argument("unsupported Combat base property notification");
             return PreservedRegisters();
         }
@@ -356,6 +356,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
         if (slot == 64u) return ScriptPropertyForwarders::Forward64(node, arguments, *this);
         if (slot == 68u) return ScriptPropertyForwarders::Forward68(node, arguments, *this);
         if (slot == 88u) return ScriptPropertyForwarders::Forward88(node, arguments, *this);
+        if (slot == 92u) return ScriptPropertyForwarders::Forward92(node, arguments, *this);
         if (slot == 60u)
             return ScriptPropertyForwarders::Forward60(node, arguments, *this);
         if (slot == 96u)
@@ -791,6 +792,9 @@ ScriptForwardResult CombatPropertyChainOwner::Forward64(std::uint32_t actor_id,s
 ScriptForwardResult CombatPropertyChainOwner::Forward88(std::uint32_t actor_id,std::span<const std::uint32_t> arguments) {
     impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward88(PropertyRoot(),arguments,*impl_);
 }
+ScriptForwardResult CombatPropertyChainOwner::Forward92(std::uint32_t actor_id,std::span<const std::uint32_t> arguments) {
+    impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward92(PropertyRoot(),arguments,*impl_);
+}
 ScriptForwardResult CombatPropertyChainOwner::Forward104(
     std::uint32_t actor_id, std::span<const std::uint32_t> arguments) {
     impl_->CheckActor(actor_id);
@@ -826,6 +830,7 @@ float CombatPropertyChainOwner::ReadEventAttribute(
     const auto& field = impl_->basic_fields[index];
     if (field.name == "EAST_I") return static_cast<float>(QueryStatus(8u));
     if (field.name == "CA_HP") return static_cast<float>(impl_->ReadCurrentStat(7u));
+    if (field.name == "CA_RAGE") return static_cast<float>(impl_->ReadCurrentStat(8u));
     if (field.name == "CA_MP") return static_cast<float>(impl_->ReadCurrentStat(9u));
     const auto offset = field.slot_offset - 0x658u;
     if (offset % 4u || offset / 4u >= impl_->ActorState().current.size())
@@ -870,6 +875,32 @@ std::int32_t CombatPropertyChainOwner::WriteEventAttribute(
         }
         return static_cast<std::int32_t>(result);
     }
+    if (binding.name == "EAST_F") {
+        // Native ProcessPropertyAction5: state 5 accepts 0/1, signals
+        // changes even for rejected values, and zero cleans condition 44.
+        constexpr std::uint32_t group=5u;
+        const auto value=static_cast<std::uint32_t>(TruncateSkillFloat(std::bit_cast<float>(value_bits)));
+        const auto previous=QueryStatus(group);
+        const auto current=value<=1u?value:previous;
+        if(current==0u && !conditional_cleanup)
+            throw std::logic_error("Combat EAST_F zero requires skill cleanup");
+        if(previous!=value){
+            if(current!=previous){
+                if(impl_->registry.Kind(actor_id)==CombatActorKind::player)
+                    impl_->registry.Player(actor_id).WriteResetStateRaw(group,current);
+                else impl_->registry.Monster(actor_id).WriteResetStateRaw(group,current);
+            }
+            if(state_notify)state_notify(group,previous,current);
+        }
+        const auto result=QueryStatus(group);
+        if(result==0u){
+            if(!conditional_cleanup)throw std::logic_error("Combat EAST_F zero requires skill cleanup");
+            conditional_cleanup(44u);
+        }
+        // The native group-5 factory returns an empty handle for either value.
+        ScriptPropertyChain::PropagateByValue(PropertyRoot(),std::bit_cast<std::int32_t>(impl_->actor_image),group,*impl_);
+        return std::bit_cast<std::int32_t>(result);
+    }
     if (binding.name == "EAST_E") {
         const auto value=static_cast<double>(std::bit_cast<float>(value_bits));
         std::uint32_t integer_bits{};
@@ -900,13 +931,13 @@ std::int32_t CombatPropertyChainOwner::WriteEventAttribute(
         }
         return std::bit_cast<std::int32_t>(QueryStat(index));
     }
-    if (binding.name == "CA_HP" || binding.name == "CA_MP") {
+    if (binding.name == "CA_HP" || binding.name == "CA_RAGE" || binding.name == "CA_MP") {
         const auto value = static_cast<double>(std::bit_cast<float>(value_bits));
         std::uint32_t integer_bits{};
         constexpr double kInt64Limit = 9223372036854775808.0;
         if (std::isfinite(value) && value >= -kInt64Limit && value < kInt64Limit)
             integer_bits = static_cast<std::uint32_t>(static_cast<std::int64_t>(value));
-        const auto stat = binding.name == "CA_HP" ? 7u : 9u;
+        const auto stat = binding.name == "CA_HP" ? 7u : binding.name == "CA_RAGE" ? 8u : 9u;
         return impl_->SetCurrentStat(stat, std::bit_cast<std::int32_t>(integer_bits));
     }
     const auto field = std::find_if(impl_->binding_fields.begin(),

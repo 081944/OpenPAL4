@@ -121,7 +121,8 @@ void VulkanCombatScreenCatalog::CaptureCurrentFrame(){
        !(destination.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))
         throw std::runtime_error("combat scene capture requires supported Vulkan image blitting");
     auto* host=&p.host;
-    SplitFrameForSceneCapture(p.device,[host,target]{
+    const auto sourceExtent=ActiveExtent(p.device);
+    SplitFrameForSceneCapture(p.device,[host,target,sourceExtent]{
         const auto command=host->commandBuffer();
         VkImageMemoryBarrier barriers[2]{};
         for(auto& barrier:barriers){barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -134,7 +135,7 @@ void VulkanCombatScreenCatalog::CaptureCurrentFrame(){
         barriers[1].newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barriers[1].srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barriers[1].dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,barriers);
-        const auto sourceExtent=host->extent(),destinationExtent=target->extent();
+        const auto destinationExtent=target->extent();
         VkImageBlit blit{};blit.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
         blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
         blit.srcOffsets[1]={static_cast<int32_t>(sourceExtent.width),static_cast<int32_t>(sourceExtent.height),1};

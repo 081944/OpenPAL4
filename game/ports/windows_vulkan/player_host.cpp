@@ -3,6 +3,8 @@
 #include "launcher/ports/windows/crash.h"
 
 #include <SDL.h>
+#include <SDL_syswm.h>
+#include "launcher/ports/windows/window_icon.h"
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -16,6 +18,16 @@ public:
     std::optional<std::filesystem::path> selectedData;
     bool openSettings{};
     bool OpenTitleSettingsAtStartup() const override { return openSettings; }
+    void SetWindowIcon(SDL_Window* window) const override {
+        SDL_SysWMinfo info{};
+        SDL_VERSION(&info.version);
+        if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
+        for (bool isSmall : {false, true}) {
+            if (auto icon = windows::WindowIcon(isSmall))
+                SendMessageW(info.info.win.window, WM_SETICON, isSmall ? ICON_SMALL : ICON_BIG,
+                             reinterpret_cast<LPARAM>(icon));
+        }
+    }
     PlayerStartupDefaults Defaults() const override {
         auto defaults=PlayerHost::Defaults();
         if(selectedData)defaults.data=*selectedData;

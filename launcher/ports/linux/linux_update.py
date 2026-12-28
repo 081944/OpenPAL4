@@ -22,8 +22,9 @@ LIMIT = 512 * 1024 * 1024
 PROGRAMS = {"OpenPAL4", "pal4-linux-vulkan"}
 OPTIONAL_FILES = {"openpal4.png"}
 FILES = PROGRAMS | {
-    "desktop.py", "home_ui.py", "linux_update.py", "hd_ui.py", "hd-ui.json", "port_version.py",
-    "pal4_data_package.py", "pal4_original_cpks.py", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "desktop.py", "home_ui.py", "linux_update.py", "lan_service.py", "lan_dialog.py",
+    "libopenpal4_lan.so", "hd_ui.py", "hd-ui.json", "port_version.py",
+    "pal4_data_package.py", "pal4_original_cpks.py", "package_sound.py", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
     "atomic_basic.vert.spv", "atomic_basic.frag.spv", "combat_oldtv.frag.spv",
     "scene_invert.frag.spv", "scene_blur.frag.spv",
 }

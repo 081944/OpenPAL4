@@ -14,6 +14,7 @@ constexpr void VisitRows(State& s, Visit visit) {
     visit(spec::FPS_LIMIT, "FPSLimit", s.fpsLimit);
     visit(spec::ANISOTROPY, "Anisotropy", s.anisotropy);
     visit(spec::DISTANCE, "RenderDistance", s.renderDistance);
+    visit(spec::RENDER_SCALE, "RenderScalePercent", s.renderScalePercent);
     visit(spec::MOBILE, "MobileUI", s.mobileUi);
     visit(spec::FORCE_PAD, "ForceVirtualPad", s.forceVirtualPad);
     visit(spec::TILT, "CombatTilt", s.combatTilt);
@@ -39,6 +40,7 @@ struct Draft {
             const auto& row = spec::rows[id];
             if (id == spec::MSAA && !Supported(mask, value))
                 value = value == 4 && Supported(mask, 2) ? 2 : 0;
+            if (id == spec::RENDER_SCALE && row.options[row.index(value)].value != value) value = 100;
             if (id == spec::DEGREES && row.options[row.index(value)].value != value) value = 10;
             values[id] = row.options[row.index(value)].value;
         });

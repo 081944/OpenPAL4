@@ -16,6 +16,7 @@ class PackageStore {
   public:
     explicit PackageStore(const std::filesystem::path &root)
         : sd(root), locations{root / "switch/pal4-test/PAL4", root / "switch/pal4-vulkan/save"} {}
+    const launcher::DataLocations &Locations() const { return locations; }
     std::string ReadinessError() const { return launcher::DataReadinessError(locations); }
     bool DataReady() const noexcept { return launcher::DataReady(locations); }
     std::vector<std::filesystem::path> FindDataPackages() const { return FindPackages(".pal4data"); }

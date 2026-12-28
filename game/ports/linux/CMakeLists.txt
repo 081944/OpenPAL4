@@ -48,11 +48,15 @@ add_dependencies(pal4-linux-vulkan pal4-vulkan-atomic-shaders)
 get_target_property(shader_dir pal4-vulkan-atomic-shaders BINARY_DIR)
 set_target_properties(pal4-linux-vulkan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${shader_dir}")
 set(player_dir .)
+set(app_icon "${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/branding/openpal4.png")
 if(PAL4_R36S)
     set(player_dir pal4-vk)
     install(PROGRAMS ../../../launcher/ports/linux/PAL4VK.sh DESTINATION .)
+    install(FILES "${app_icon}" DESTINATION images RENAME PAL4VK.png)
     install(FILES r36s/README.md DESTINATION ${player_dir})
 else()
+    configure_file("${app_icon}" "${shader_dir}/openpal4.png" COPYONLY)
+    install(FILES "${app_icon}" DESTINATION .)
     include(../../../launcher/build_info.cmake)
     # A package override is optional. Never cache the default read from the checkout.
     if(NOT DEFINED PAL4_LINUX_PORT_VERSION)
@@ -81,10 +85,21 @@ else()
     endif()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/linux_update.py" "${bundled_updater}")
     install(FILES ../../../launcher/ports/linux/desktop.py ../../../launcher/ports/linux/home_ui.py
-        "${CMAKE_CURRENT_BINARY_DIR}/linux_update.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/linux_update.py" ../../../launcher/ports/linux/lan_service.py
+        ../../../launcher/ports/linux/lan_dialog.py
         ../../../launcher/ports/linux/hd_ui.py ../../../launcher/versions/hd-ui.json DESTINATION .)
+    add_library(pal4-linux-launcher-lan SHARED ../../../launcher/ports/linux/lan_bridge.cpp
+        ../../../launcher/core/import/data_import.cpp)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../../launcher/core/lan/lan.cmake")
+    pal4_add_lan(pal4-linux-launcher-lan)
+    target_compile_features(pal4-linux-launcher-lan PRIVATE cxx_std_20)
+    target_include_directories(pal4-linux-launcher-lan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
+    set_target_properties(pal4-linux-launcher-lan PROPERTIES OUTPUT_NAME openpal4_lan)
+    add_dependencies(pal4-linux-vulkan pal4-linux-launcher-lan)
+    install(TARGETS pal4-linux-launcher-lan LIBRARY DESTINATION .)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/port_version.py" DESTINATION .)
     install(FILES ../../../tools/portable/pal4_data_package.py ../../../tools/portable/pal4_original_cpks.py
+            ../../../tools/portable/package_sound.py
             README.md DESTINATION .)
 endif()
 install(TARGETS pal4-linux-vulkan RUNTIME DESTINATION ${player_dir})

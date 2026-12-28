@@ -3,7 +3,7 @@ param([Parameter(Mandatory=$true)][string]$AndroidJar,
 $ErrorActionPreference = 'Stop'
 $java = (Get-Command java).Source
 $javac = (Get-Command javac).Source
-$scratch = Join-Path ([IO.Path]::GetTempPath()) ('openpal4-gitee-test-' + [Guid]::NewGuid())
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('openpal4-android-update-test-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
     $buildConfig = Join-Path $scratch 'BuildConfig.java'
@@ -12,7 +12,7 @@ try {
     $src = Join-Path $PSScriptRoot '../java/org/pal4/port'
     $client = Join-Path $src 'AndroidUpdateClient.java'
     $restart = Join-Path $src 'AndroidUpdateRestart.java'
-    $test = Join-Path $PSScriptRoot 'AndroidUpdateGiteeContract.java'
+    $test = Join-Path $PSScriptRoot 'AndroidUpdateSourceContract.java'
     $sources = @($buildConfig, $client, "$src/UpdateSources.java", "$src/AndroidUpdateNotes.java", $restart, $test)
     if ($NativeLibraryDir) {
         $storage = Join-Path $PSScriptRoot '../../../../game/ports/android/app/src/main/java/org/pal4/port/GameDataDirectory.java'
@@ -21,11 +21,11 @@ try {
     }
     & $javac -encoding UTF-8 -cp $AndroidJar -d $scratch @sources
     if ($LASTEXITCODE) { throw 'Host Java compile failed' }
-    & $java -cp ($scratch + [IO.Path]::PathSeparator + $AndroidJar) org.pal4.port.AndroidUpdateGiteeContract
-    if ($LASTEXITCODE) { throw 'CNB/GitHub update contract failed' }
+    & $java -cp ($scratch + [IO.Path]::PathSeparator + $AndroidJar) org.pal4.port.AndroidUpdateSourceContract
+    if ($LASTEXITCODE) { throw 'Android update-source contract failed' }
     if ($NativeLibraryDir) {
         $cp = $scratch + [IO.Path]::PathSeparator + $AndroidJar
-        & $java "-Djava.library.path=$NativeLibraryDir" -cp $cp org.pal4.port.AndroidUpdateGiteeContract --native
+        & $java "-Djava.library.path=$NativeLibraryDir" -cp $cp org.pal4.port.AndroidUpdateSourceContract --native
         if ($LASTEXITCODE) { throw 'Native update index contract failed' }
         $fixture = "$scratch/fixture.pal4data"
         $portable = (Resolve-Path "$PSScriptRoot/../../../../tools/portable").Path
@@ -33,8 +33,8 @@ try {
         & python -B -c @"
 import sys
 sys.path.insert(0,sys.argv[1])
-from test_pal4_data_package import Smoke, build, UI_REQUIRED
-from pal4_data_package import build_saves
+from test_pal4_data_package import Smoke, UI_REQUIRED
+from pal4_data_package import build_saves, source_files, _build_files, HEADER, ZERO
 case = Smoke()
 case.setUp()
 try:
@@ -44,7 +44,8 @@ try:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(b'ui')
     (case.data/'Music'/'青鸾峰.mp3').write_bytes(b'0'*300000)
-    build(case.game,case.pack,True,ui_dir=ui)
+    # Exercise the legacy UTF-8 loose-file path without requiring stock audio.
+    _build_files(source_files(case.game, True, ui_dir=ui), case.pack, HEADER, ZERO)
     case.pack.rename(sys.argv[2])
     build_saves(case.game/'save',sys.argv[2]+'.pal4save')
 finally:
@@ -56,8 +57,9 @@ finally:
     }
 } finally {
     $actual = (Resolve-Path -LiteralPath $scratch).Path
-    $expectedParent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
-    if ((Split-Path -Parent $actual) -eq $expectedParent -and (Split-Path -Leaf $actual) -match '^openpal4-gitee-test-[a-f0-9-]{36}$') {
+    $expectedParent = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $parent = (Split-Path -Parent $actual).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    if ($parent -eq $expectedParent -and (Split-Path -Leaf $actual) -match '^openpal4-android-update-test-[a-f0-9-]{36}$') {
         Remove-Item -LiteralPath $actual -Recurse -Force
     }
 }

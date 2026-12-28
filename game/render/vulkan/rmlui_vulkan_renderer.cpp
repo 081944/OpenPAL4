@@ -1,3 +1,4 @@
+#include "vulkan_render_device.h"
 #include "rmlui_vulkan_renderer.h"
 #include "atomic_raster.h"
 #include "ui/rmlui/host/texture_source.h"
@@ -64,6 +65,7 @@ public:
     void RenderGeometry(Rml::CompiledGeometryHandle handle,Rml::Vector2f translation,Rml::TextureHandle texture) override {
         if(scissor_ && empty_)return;auto* geometry=reinterpret_cast<Geometry*>(handle);
         if(!geometries_.contains(geometry))throw std::invalid_argument("foreign Vulkan UI geometry");
+        BeginNativeUi(device_);
         TextureCache::Texture* region{};rw::Texture* image{};
         if(texture){region=textures_.Find(texture);if(!region)throw std::invalid_argument("foreign Vulkan UI texture");image=region->page->image;}
         const auto frame=device_.info().framesBegun;
@@ -135,7 +137,7 @@ public:
     }
     void EnableScissorRegion(bool value) override {scissor_=value;}
     void SetScissorRegion(Rml::Rectanglei rect) override {
-        const auto area=ActiveViewport(device_);const int width=logicalWidth_?logicalWidth_:int(area.extent.width),height=logicalHeight_?logicalHeight_:int(area.extent.height);
+        const auto area=ProjectionViewport(device_);const int width=logicalWidth_?logicalWidth_:int(area.extent.width),height=logicalHeight_?logicalHeight_:int(area.extent.height);
         const int l=std::clamp(rect.Left(),0,width),r=std::clamp(rect.Right(),0,width);
         const int t=std::clamp(rect.Top(),0,height),b=std::clamp(rect.Bottom(),0,height);empty_=r<=l||b<=t;
         if(!empty_){const auto left=area.offset.x+int(std::floor(double(l)*area.extent.width/width));

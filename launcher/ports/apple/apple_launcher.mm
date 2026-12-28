@@ -21,6 +21,7 @@ using Font = NSFont;
 #import <GameController/GameController.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "apple_launcher.h"
+#include "apple_lan.h"
 #include "apple_settings.h"
 #include "apple_save_export.h"
 #include "launcher/core/import/background_save.h"
@@ -231,6 +232,7 @@ void CopyGroup() {
     pal4::launcher::Flow _flow;
     Label *_heading, *_disclaimer, *_message, *_title, *_hint, *_storage;
     PAL4SettingsView *_settings;
+    PAL4LanController *_lan;
     Scroll *_body;
     View *_content;
     Scroll *_reader;
@@ -343,6 +345,13 @@ void CopyGroup() {
     for(int i=0;i<10;++i)[_choices addObject:[self button:i in:_dialog]];
     for(int i=0;i<int(ui::contributors.size());++i)
         [_choices addObject:[self button:10+i in:_document]];
+    __weak PAL4Launcher *lanOwner=self;
+    _lan=[[PAL4LanController alloc] initWithLocations:_locations presenter:self changed:^{
+        PAL4Launcher *owner=lanOwner;
+        // Periodic sync must not dismiss settings or steal gamepad focus.
+        if(owner && !owner.started && owner->_page==Home && ![owner busy])
+            [owner refreshHomeStatus:NO];
+    }];
     [self home];
     __weak PAL4Launcher *weak=self;
     _timer=[NSTimer timerWithTimeInterval:.04 repeats:YES block:^(NSTimer *timer){[weak pollPad];}];
@@ -444,6 +453,8 @@ void CopyGroup() {
         _choices[8].frame=CGRectMake(dw-148,bottom,136,44);
     }else if(_page==ImportMenu){
         _choices[8].frame=CGRectMake(dw-148,bottom,136,44);
+        bottom-=52;
+        _choices[3].frame=CGRectMake(12,bottom,dw-24,44);
         bottom-=52;
         _choices[ui::dataIndex(true)].frame=CGRectMake(12,bottom,(dw-32)/2,44);
         _choices[2].frame=CGRectMake(20+(dw-32)/2,bottom,(dw-32)/2,44);
@@ -561,6 +572,7 @@ void CopyGroup() {
                     show(i,choice.saves?@(ui::saveImportAction):@(choice.title));
             }
             show(2,@(ui::saveExportAction));
+            show(3,@"局域网共享与存档同步");
         }else if(_page==Saves)show(0,check(_overwrite,@"覆盖同编号存档（先备份旧档和预览图）"));
         else if(_page==Data)show(0,check(_withSaves,@"同时导入数据包里的游戏存档（不会覆盖现有存档）"));
         if(_page==About){
@@ -585,9 +597,12 @@ void CopyGroup() {
     _flow.DismissDetails();
     _page=Home;
     _saves=_overwrite=_withSaves=NO;
+    [self refreshHomeStatus:YES];
+}
+- (void)refreshHomeStatus:(BOOL)resetFocus {
     auto error=DataReadinessError(_locations);
     _canResume=error.empty() && pal4::launcher::HasBackgroundSave(_locations.saveDirectory.parent_path());
-    _selection=_canResume?Resume:Play;
+    if(resetFocus || (_selection==Resume && !_canResume))_selection=_canResume?Resume:Play;
     NSDictionary *attrs=[NSFileManager.defaultManager attributesOfFileSystemForPath:
         @(_locations.saveDirectory.parent_path().c_str()) error:nil];
     NSString *freeSpace=[NSByteCountFormatter stringFromByteCount:[attrs[NSFileSystemFreeSize] longLongValue]
@@ -630,6 +645,9 @@ void CopyGroup() {
         hint:saves?@"请选择制作器生成的 .pal4save 存档包。默认跳过已有槽位，不改动游戏资源。":dataHint];
 }
 - (void)pollPad {
+    [_lan poll];
+    if([_lan presenting])return;
+    if(_page==Home && [_lan busy] && !self.busy){SetText(_message,[_lan status]);[self layoutMenu];}
     if(!_theme){
         BOOL light=[self systemLight];
         if(light!=_systemLight){_systemLight=light;[self refresh];}
@@ -782,6 +800,7 @@ void CopyGroup() {
         _selection=i;
         if(_page==ImportMenu){
             if(i==2)[self exportSaves];
+            else if(i==3)[_lan show];
             else [self pickData:ui::dataChoices.at(i).saves];
             return;
         }
@@ -818,6 +837,7 @@ void CopyGroup() {
         if(i==Resume && !pal4::launcher::HasBackgroundSave(_locations.saveDirectory.parent_path())){
             [self home];SetText(_message,@"恢复点已不可用，请启动游戏后读取普通存档。");return;
         }
+        if(![_lan pause]){SetText(_message,@"无法暂停局域网传输，请稍后重试。");return;}
         appleSettings.continueBackground=i==Resume;
         self.started=YES;
 #ifndef PAL4_IOS
@@ -902,6 +922,7 @@ void CopyGroup() {
     }
     BOOL cancelCheck=self.checking;
     if(!_flow.BeginImport(_withSaves))return;
+    if(![_lan pause]){_flow.FinishImport("局域网传输未停止");SetText(_message,@"无法暂停局域网传输，请稍后重试。");return;}
     if(cancelCheck){++_checkSerial;[_task cancel];_task=nil;}
     _percent=0;[self refresh];[self reveal:_status];
 #ifdef PAL4_IOS
@@ -953,6 +974,7 @@ void CopyGroup() {
                 UIApplication.sharedApplication.idleTimerDisabled=wasIdleTimerDisabled;
 #endif
                 self->_flow.FinishImport((failure ?: error.localizedDescription).UTF8String ?: "");
+                [self->_lan resume];
                 [self home];
                 SetText(self->_message,failure ?: error.localizedDescription ?: message ?: @"导入失败");
             });
@@ -1005,7 +1027,7 @@ void CopyGroup() {
 #ifndef PAL4_IOS
     if(_keyMonitor)[NSEvent removeMonitor:_keyMonitor];
 #endif
-    [_timer invalidate];[_task cancel];
+    [_timer invalidate];[_task cancel];[_lan pause];_lan=nil;
 }
 - (void)checkUpdates:(BOOL)manual {
     if(self.checking || self.busy)return;

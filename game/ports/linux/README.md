@@ -26,8 +26,13 @@
 sudo apt install libvulkan1 libsdl2-2.0-0 libsdl2-mixer-2.0-0 libmpv2 python3 python3-tk libcurl4t64 libssl3t64 ca-certificates
 ```
 
-解压后在程序目录运行 `./OpenPAL4`，桌面启动器可选择已有的本地游戏目录、
-检查缺失资源和导入编号存档；已有存档不会被覆盖。「设置」会直接进入游戏标题画面的设置页。
+解压后在程序目录运行 `./OpenPAL4`，从启动器「数据与存档」选择本地游戏目录或单独导入编号存档。
+主页显示资源检查结果，已有存档不会被覆盖。「设置」会直接进入游戏标题画面的设置页。
+其中「渲染缩放」可选 50%、67%、75%、85%、100%（默认），按比例调整 3D 场景的宽和高，
+不改变界面分辨率。应用后无需重启游戏，设置保存在 `$XDG_DATA_HOME/pal4/pal4-render.cfg`
+（默认 `~/.local/share/pal4/pal4-render.cfg`）。本次启动可用 `PAL4_RENDER_SCALE_PERCENT=75 ./OpenPAL4`
+覆盖保存值；直接传入 `--render-scale-percent 75` 时，命令行优先于环境变量。
+
 不强制从 PC 导入数据。启动器不需要 Vulkan 即可打开；启动游戏仍需 Vulkan。
 无图形环境或未安装 Tk 时无参数入口会回退为直接启动游戏。任何命令行参数均绕过图形界面，保留原有用法：
 
@@ -49,6 +54,14 @@ sudo apt install libvulkan1 libsdl2-2.0-0 libsdl2-mixer-2.0-0 libmpv2 python3 py
 设置绝对路径的 `XDG_DATA_HOME`、`XDG_STATE_HOME` 可替换这两个基础目录。
 `--save-root` 指向包含 `save/` 的目录；`--logs` 指向日志目录。
 例如 `./OpenPAL4 --load-slot 1 --fullscreen`。不需要 Python 时可直接使用同目录的 ELF。
+
+桌面启动器的「数据与存档」中可打开「局域网配对与同步」，窗口跟随启动器的深浅色主题。
+两台设备都启用后，点击「发现设备」，或填写对方局域网 IP 再查找。选中未配对设备后，
+点击「发起配对」，双方核对六位数字并分别确认。选中已配对设备可同步存档、获取游戏数据或解除配对。
+传输时底部显示任务状态、有总量时显示百分比；要中止请点「取消传输」，关闭窗口不会取消后台任务。
+「自动同步存档」默认开启；「向配对设备共享游戏数据」默认关闭，只需在提供数据的设备上开启。
+配对与传输仅在本地网络进行。启动游戏或导入本地存档时会暂停 LAN 服务，返回启动器后恢复。
+Linux 的配对密钥与选项保存在 `~/.local/state/pal4/lan/`，不放入游戏数据目录。
 
 ## 桌面自动更新
 
@@ -80,7 +93,8 @@ cmake --install build/linux-vk --prefix "$PWD/OpenPAL4-Linux" --strip
 发行包可用 `-DPAL4_LINUX_PORT_VERSION=实际版本号` 单独覆盖本端版本。
 旧构建目录若缓存过端版本，首次用 `-U PAL4_LINUX_PORT_VERSION` 重新配置以恢复文件默认值。
 
-安装目录是可移动的，保留程序旁的五个 `.spv` 文件。直接构建的 ELF 在
+安装目录是可移动的，请保留程序旁的五个 `.spv` 文件，以及启动器和游戏窗口共用的
+`openpal4.png`。直接构建的 ELF 在
 `build/linux-vk/vulkan/`。运行 `./OpenPAL4 --self-test` 可在不创建窗口的情况下
 核对原版数据库、N01 场景和 OJ29 模型；它不能验证 GPU 渲染。
 

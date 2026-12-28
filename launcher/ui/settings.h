@@ -3,7 +3,7 @@
 #include <span>
 namespace pal4::launcher::settings {
 inline constexpr const char *sections[] = {"画面", "操作", "调试"};
-enum Id { MSAA, FPS_LIMIT, ANISOTROPY, DISTANCE, MOBILE, FORCE_PAD, EDIT_PAD, TILT, DEGREES, REVERSE, FPS, GRAPH, DEBUG_MENU, HIDE_ARROW, COUNT };
+enum Id { MSAA, FPS_LIMIT, ANISOTROPY, DISTANCE, RENDER_SCALE, MOBILE, FORCE_PAD, EDIT_PAD, TILT, DEGREES, REVERSE, FPS, GRAPH, DEBUG_MENU, HIDE_ARROW, COUNT };
 struct Option { int value; const char *label; };
 struct Row {
     Id id;
@@ -35,6 +35,7 @@ inline constexpr Option MSAA_OPTIONS[] = {{0, "关闭"}, {2, "2×"}, {4, "4×"}}
 inline constexpr Option FPS_LIMIT_OPTIONS[] = {{0, "不限制"}, {30, "30 FPS"}, {60, "60 FPS"}, {90, "90 FPS"}, {120, "120 FPS"}};
 inline constexpr Option ANISOTROPY_OPTIONS[] = {{1, "关闭"}, {2, "2×"}, {4, "4×"}, {8, "8×"}, {16, "16×"}};
 inline constexpr Option DISTANCE_OPTIONS[] = {{1, "1×"}, {2, "2×"}, {3, "3×"}, {4, "4×"}, {5, "5×"}, {6, "6×"}, {7, "7×"}, {8, "8×"}};
+inline constexpr Option RENDER_SCALE_OPTIONS[] = {{50, "0.50×"}, {67, "0.67×"}, {75, "0.75×"}, {85, "0.85×"}, {100, "1.00×"}};
 inline constexpr Option MOBILE_OPTIONS[] = {{0, "关闭"}, {1, "开启"}};
 inline constexpr Option FORCE_PAD_OPTIONS[] = {{0, "关闭"}, {1, "开启"}};
 inline constexpr Option TILT_OPTIONS[] = {{0, "关闭"}, {1, "开启"}};
@@ -49,6 +50,7 @@ inline constexpr Row rows[] = {
     {FPS_LIMIT, 0, "帧率上限", "实际帧率受屏幕与系统限制。", FPS_LIMIT_OPTIONS},
     {ANISOTROPY, 0, "各向异性过滤", "改善斜视角下的纹理清晰度，倍数按设备能力调整。", ANISOTROPY_OPTIONS},
     {DISTANCE, 0, "渲染距离", "距离越远，设备负载越高。", DISTANCE_OPTIONS},
+    {RENDER_SCALE, 0, "渲染缩放", "降低场景分辨率可减轻设备负载；界面保持清晰。", RENDER_SCALE_OPTIONS},
     {MOBILE, 1, "移动端 UI 优化", "加粗游戏文字，扩大按钮和滑条的触摸范围。", MOBILE_OPTIONS},
     {FORCE_PAD, 1, "强制开启虚拟按键", "连接手柄后仍显示虚拟按键。", FORCE_PAD_OPTIONS},
     {EDIT_PAD, 1, "自定义虚拟按键", "分别编辑探索、战斗和菜单布局，独立保存。", {}},

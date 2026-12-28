@@ -4,6 +4,7 @@
 #include "ports/switch/touch_screen.h"
 #include "ports/switch/https_trust.h"
 #include "pages.h"
+#include "lan_page.h"
 #include "settings_page.h"
 #include "package_selection.h"
 #include "pending_crash.h"
@@ -130,6 +131,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
     switch_update::Client updater(PAL4_SWITCH_VERSION,
                                   actual == playerPath ? actual : std::string{});
     Worker worker;
+    LanPage sharing(network, storage.Locations());
     bool checking = false, downloading = false;
     StartupUpdate automatic(settings.AutoUpdate(), actual);
     Item focus = Item::play;
@@ -142,7 +144,8 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
     if (!missing.empty()) focus = Item::data;
     Extras extras;
     PackageSelection packages;
-    bool manageSaves = false;
+    int manageIndex = 0;
+    bool showedModal = false;
     std::string status;
     PadState pad;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -188,9 +191,23 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
     while (appletMainLoop()) {
         padUpdate(&pad);
         auto keys = presented ? padGetButtonsDown(&pad) : 0;
-        const auto tap = touchscreen.poll();
+        auto tap = touchscreen.poll();
         const auto busy = flow.State().phase == launcher::Phase::Importing ||
                           flow.State().phase == launcher::Phase::Downloading;
+        if (!busy && sharing.Poll()) {
+            missing = storage.ReadinessError();
+            if (missing.empty() && focus == Item::data) focus = Item::play;
+        }
+        if (!busy && !upload.valid() && (page == Page::lan || sharing.Modal() || showedModal)) {
+            automatic.active = false;
+            // Consume the transition frame: an expired request must not forward
+            // the confirmation press to Play or the previously focused action.
+            if (showedModal == sharing.Modal() && !(keys & HidNpadButton_Y) &&
+                !(tap && Contains(ui::themeBox,*tap)) && sharing.Input(keys,tap))
+                page = Page::manage;
+            keys &= HidNpadButton_Y;
+            if (tap && !Contains(ui::themeBox,*tap)) tap.reset();
+        }
         // Hit-test the page actually displayed, before asynchronous completion
         // can switch to a new page. Physical buttons take priority.
         if (upload.valid()) keys &= HidNpadButton_Y;
@@ -198,7 +215,9 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
         if (presented && tap && !keys && !(page == Page::settings && settings.Tap(*tap))) {
             const auto hit = LauncherTap(*tap, page, busy, !packages.Empty(), extras);
             if (!upload.valid() && hit.item != Item::none) {
-                if (page == Page::manage) manageSaves = hit.item == Item::manageSaves;
+                if (page == Page::manage) {
+                    for (int i=0;i<ManageCount;++i) if (ManageItem(i)==hit.item) manageIndex=i;
+                }
                 else focus = hit.item;
             }
             switch (upload.valid() && hit.action != TapAction::theme ? TapAction::none : hit.action) {
@@ -270,6 +289,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
             worker.thread.join();
             std::lock_guard lock(worker.mutex);
             flow.FinishImport(worker.error);
+            sharing.Resume();
             status = worker.error.empty() ? ("导入完成，存档导入 " + std::to_string(worker.result.savedSlots) +
                                              "，保留 " + std::to_string(worker.result.skippedSlots))
                                           : worker.error;
@@ -298,7 +318,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
         if (page == Page::home && (dx || dy))
             focus = Move(focus, dx, dy, extras);
         if (page == Page::manage && dy) {
-            manageSaves = !manageSaves;
+            manageIndex = ManageStep(manageIndex,dy);
             keys &= ~HidNpadButton_A;
         }
         if (Scrollable(page)) {
@@ -333,7 +353,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
                 switch (focus) {
                 case Item::play:
                     missing = storage.ReadinessError();
-                    if (missing.empty()) return 0;
+                    if (missing.empty()) { sharing.Pause(); return 0; }
                     status = "请先打开「数据与存档」导入游戏数据。";
                     focus = Item::data;
                     break;
@@ -341,7 +361,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
                     if (extras.update && flow.ShowUpdateDetails()) page = Page::details;
                     break;
                 case Item::data:
-                    manageSaves = ui::dataChoices.front().saves;
+                    manageIndex = 0;
                     page = Page::manage;
                     break;
                 case Item::settings: settings.Open(); page = Page::settings; break;
@@ -352,12 +372,17 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
                     if (crash) page = Page::crash;
                     break;
                 case Item::theme:
+                case Item::lan:
                 case Item::manageSaves:
                 case Item::none: break;
                 }
             } else if (page == Page::manage) {
-                page = manageSaves ? Page::saves : Page::data;
-                packages.Reset(manageSaves ? storage.FindSavePackages() : storage.FindDataPackages());
+                if (ManageItem(manageIndex)==Item::lan) page = Page::lan;
+                else {
+                    const bool saves = ManageItem(manageIndex)==Item::manageSaves;
+                    page = saves ? Page::saves : Page::data;
+                    packages.Reset(saves ? storage.FindSavePackages() : storage.FindDataPackages());
+                }
             } else if (page == Page::details) {
                 automatic.active = false;
                 download();
@@ -368,6 +393,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
                 const bool option = packages.OptedIn() && (!savesOnly || page == Page::replace);
                 if (flow.BeginImport(option)) {
                     status.clear();
+                    sharing.Pause();
                     worker.start(packages.Current(), savesOnly, option);
                     page = Page::home;
                 }
@@ -402,14 +428,19 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable, boo
         screen.colors = theme.colors(armTicksToNs(armGetSystemTick()) / 1000000, SystemLight);
         Header(screen, theme.mode(),
                page == Page::home && !busy && focus == Item::theme);
+        showedModal = !upload.valid() && view.phase != launcher::Phase::Downloading &&
+                      view.phase != launcher::Phase::Importing && sharing.Modal();
         if (view.phase == launcher::Phase::Downloading || view.phase == launcher::Phase::Importing)
             Progress(screen, view, status);
+        else if (showedModal || page == Page::lan)
+            sharing.Draw(screen);
         else if (page == Page::home)
-            Home(screen, focus, extras, missing, checking ? "正在检查更新…" : status);
+            Home(screen, focus, extras, missing, sharing.Busy() ? "局域网任务进行中 · 打开「数据与存档」查看或取消"
+                                                               : checking ? "正在检查更新…" : status);
         else if (Scrollable(page))
             more = InfoPage(screen, page, view.update, scroll);
         else if (page == Page::manage)
-            ManageData(screen, manageSaves);
+            ManageData(screen, manageIndex);
         else if (page == Page::settings)
             settings.Draw(screen);
         else

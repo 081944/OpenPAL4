@@ -1,4 +1,5 @@
 #include "launcher/ports/windows/launcher.h"
+#include "launcher/ports/windows/lan_page.h"
 #include "launcher/ports/windows/jobs.h"
 #include "launcher/core/update/update_sources.h"
 #include "launcher/ports/windows/crash.h"
@@ -9,6 +10,74 @@
 namespace fs = std::filesystem;
 using namespace pal4::sdl_game;
 using namespace pal4::sdl_game::windows;
+
+void TestLanPage() {
+    const fs::path root = L"C:\\pal4 test\\仙剑四";
+    const auto locations = LanLocations(root / L"GameData");
+    if (locations.root != root || locations.saveDirectory != root / L"save")
+        throw std::runtime_error("LAN locations must follow the selected VK install");
+    bool rejected = false;
+    try {
+        (void)LanLocations(root / L"music");
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    if (!rejected)
+        throw std::runtime_error("LAN must not select a different sibling directory");
+    // Hidden native controls, no socket or persistent profile.
+    struct Host {
+        HWND window =
+            CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1280, 720, nullptr, nullptr, nullptr, nullptr);
+        ~Host() {
+            if (window)
+                DestroyWindow(window);
+        }
+    } host;
+    if (!host.window)
+        throw std::runtime_error("LAN test window");
+    LanPage page;
+    page.Create(host.window, nullptr, 1.f);
+    page.Show(true);
+    lan::State state;
+    state.enabled = true;
+    state.peers = {{"first", "One", "10.0.0.1", false}, {"second", "Two", "10.0.0.2", true}};
+    page.Render(state);
+    const auto enabled = [&](int id) { return IsWindowEnabled(page.Control(id)) != FALSE; };
+    if (!enabled(LanPage::Pair) || enabled(LanPage::Sync) || enabled(LanPage::Fetch))
+        throw std::runtime_error("unpaired peer transfer enabled");
+    SendMessageW(page.Control(LanPage::Peers), CB_SETCURSEL, 1, 0);
+    std::swap(state.peers.front(), state.peers.back());
+    page.Render(state);
+    if (!page.Selection() || page.Selection()->id != "second" || enabled(LanPage::Pair) ||
+        !enabled(LanPage::Sync) || !enabled(LanPage::Fetch))
+        throw std::runtime_error("LAN selection changed after discovery reordered peers");
+    state.busy = true;
+    state.done = 1;
+    state.total = 4;
+    page.Render(state);
+    if (page.display.percent != 25 || !enabled(LanPage::Cancel) || enabled(LanPage::Sync) ||
+        enabled(LanPage::Fetch))
+        throw std::runtime_error("LAN cancellation or transfer exclusion failed");
+    const auto shown = [&](int id) {
+        return (GetWindowLongPtrW(page.Control(id), GWL_STYLE) & WS_VISIBLE) != 0;
+    };
+    state.pairingName = "Two";
+    state.pairingCode = "012345";
+    page.Render(state);
+    if (page.display.code != L"012345" || !shown(LanPage::Accept) || !shown(LanPage::Reject) ||
+        shown(LanPage::Cancel) || shown(LanPage::Address) || shown(LanPage::Fetch))
+        throw std::runtime_error("LAN code confirmation must replace transfer controls");
+    state.pairingCode.clear();
+    state.busy = false;
+    page.Render(state);
+    if (shown(LanPage::Accept) || shown(LanPage::Reject) || !shown(LanPage::Forget) || shown(LanPage::Pair) ||
+        !shown(LanPage::Fetch) || page.display.percent != -1)
+        throw std::runtime_error("LAN expiry must restore the selected paired peer");
+    page.Show(false);
+    for (int id = LanPage::Enabled; id < LanPage::Last; ++id)
+        if (GetWindowLongPtrW(page.Control(id), GWL_STYLE) & WS_VISIBLE)
+            throw std::runtime_error("LAN controls remained visible");
+}
 
 void TestHomeCommands() {
     for (const auto &item : ui::homeItems) {
@@ -51,6 +120,23 @@ void TestPaint() {
         Canvas actual(width, height), expected(width, height);
         for (int theme : {1, 2}) {
             view.theme = theme;
+            View network = view;
+            network.page = Page::Lan;
+            LanDisplay lanView;
+            lanView.percent = 50;
+            lanView.busy = true;
+            PaintBackground(actual.dc, network, full, &lanView);
+            const auto accent = network.Colors().accent;
+            if (GetPixel(actual.dc, int(125 * scale), int(560 * scale)) !=
+                RGB(accent >> 16, accent >> 8, accent))
+                throw std::runtime_error("LAN transfer track must follow theme and scale");
+            lanView.code = L"012345";
+            PaintBackground(actual.dc, network, full, &lanView);
+            lanView.code = L"912345";
+            PaintBackground(expected.dc, network, full, &lanView);
+            GdiFlush();
+            if (!memcmp(actual.pixels, expected.pixels, size_t(width) * height * 4))
+                throw std::runtime_error("LAN confirmation did not render the leading digit");
             view.percent = 0;
             PaintBackground(actual.dc, view, full);
             for (int percent : {9, 71, 99, 100, 0}) {
@@ -173,6 +259,7 @@ void TestUpdateSources(const fs::path &root) {
 }
 
 int main() {
+    TestLanPage();
     TestHomeCommands();
     TestPaint();
     TestThemePreferences();

@@ -2,7 +2,7 @@
 # include path is the repository root; no SDL, Vulkan or game libraries.
 function(pal4_add_apple_launcher target)
     set(dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
-    set(native "${dir}/apple_launcher.mm" "${dir}/apple_storage.mm"
+    set(native "${dir}/apple_launcher.mm" "${dir}/apple_lan.mm" "${dir}/apple_storage.mm"
         "${dir}/apple_settings.mm" "${dir}/apple_save_export.mm"
         "${dir}/apple_crash_upload.mm" "${dir}/apple_update.mm")
     if(PAL4_IOS)
@@ -12,8 +12,9 @@ function(pal4_add_apple_launcher target)
     endif()
     add_library(pal4_apple_launcher OBJECT ${native}
         "${dir}/../../core/import/data_import.cpp"
-        "${dir}/../../core/import/save_export.cpp"
         "${dir}/../../core/update/update_manifest.cpp")
+    include("${dir}/../../core/lan/lan.cmake")
+    pal4_add_lan(pal4_apple_launcher)
     set_target_properties(pal4_apple_launcher PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
     target_include_directories(pal4_apple_launcher PRIVATE "${dir}/../../..")

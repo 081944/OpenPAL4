@@ -1,6 +1,8 @@
 #include "gpu_test_readback.h"
+#include "../../render/vulkan/scene_resolution.h"
 #include "../../render/vulkan/atomic_raster.h"
 #include "../../render/vulkan/sdl_player_platform.h"
+#include "../../render/vulkan/vulkan_frame_capture.h"
 #include "../../render/vulkan/vulkan_render_device.h"
 #include "../../app/sdl/graphics_context.h"
 #include "../../app/combat/combat_pointer_geometry.h"
@@ -20,12 +22,13 @@ using namespace pal4::portable;
 using namespace pal4::vulkan;
 namespace {void Check(bool ok,const std::string& text){if(!ok)throw std::runtime_error(text);}}
 int main(int argc,char** argv) try {
-    Check(argc==6 || argc==7,"usage: pal4-vulkan-composition-draw-test GAME_DATA VERT_SPV FRAG_SPV UI_ASSETS LOG [0|2|4]");
+    const bool tablet=argc==8 && std::string(argv[7])=="--tablet";
+    Check(argc==6 || argc==7 || tablet,"usage: pal4-vulkan-composition-draw-test GAME_DATA VERT_SPV FRAG_SPV UI_ASSETS LOG [0|2|4 [--tablet]]");
     SDL_SetMainReady();Check(SDL_Init(SDL_INIT_VIDEO)==0,SDL_GetError());struct Quit{~Quit(){SDL_Quit();}} quit;
     auto graphics=pal4::sdl_game::CreateVulkanGraphicsContext("Vulkan composition readback",320,240,SDL_WINDOW_HIDDEN);
     ChapterHost chapter;chapter.game_data=argv[1];
     auto reader=pal4::sdl_game::MakeRmlPlayerUiReader(chapter,{});
-    const unsigned requested=argc==7?std::stoul(argv[6]):0;
+    const unsigned requested=argc>=7?std::stoul(argv[6]):0;
     unsigned supported=0,actual=0;
     SdlPlayerPlatform platform(graphics->Window(),argv[2],argv[3],argv[4],argv[5],reader);auto& host=platform.NativeHost();auto& backend=platform.Backend();
     ConfigureMainSamples(backend.device(),requested,[&](unsigned mask,unsigned count){supported=mask;actual=count;});
@@ -41,9 +44,24 @@ int main(int argc,char** argv) try {
     const float radius=(*bounds)[3];RenderCamera camera;camera.projection=RenderProjection::parallel;
     camera.eye={(*bounds)[0],(*bounds)[1],(*bounds)[2]-radius*3};camera.viewWindow={radius*1.5f,radius*1.125f};camera.farPlane=radius*8;
     auto& device=backend.device();std::string error;Check(device.setCamera(camera,error),error);GpuTestReadback readback(host);readback.Allocate();
-    const auto draw=[&](bool drawActor,bool drawUi){Check(device.beginFrame({0,0,0,255},error),error);
+    unsigned scale=0;
+    ConfigureRenderScale(device,100,[&](unsigned applied,VkExtent2D,VkExtent2D){scale=applied;});
+    const auto checkScale=[&](unsigned percent){
+        Check(scale==100 || (CanUpscale(host) && scale==percent),"invalid effective render scale");
+        const auto size=SceneExtent(host.extent(),scale);
+        Check(ActiveExtent(device).width==size.width && ActiveExtent(device).height==size.height,"wrong effective scene size");
+        if(scale!=percent)std::cout<<"requested="<<percent<<" native fallback: "
+            <<(CanUpscale(host)?"scratch allocation":"unsupported upscale")<<std::endl;
+    };
+    const auto draw=[&](bool drawActor,bool drawUi,unsigned percent=100){Check(device.beginFrame({0,0,0,255},error),error);
+        checkScale(percent);
+        Check(ProjectionViewport(device).extent.width==host.extent().width,"scene scale changed projection");
         sceneRenderer->Render();if(drawActor){SceneRenderQueue queue;ActorRenderOptions options;options.alpha_queue=&queue;actorRenderer->Render({},options);queue.Flush();}
-        if(drawUi)platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});Check(device.endFrame(error),error);readback.Record();
+        if(drawUi){
+            platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});
+            Check(ActiveExtent(device).width==host.extent().width,"UI stayed at scene resolution");
+        }
+        Check(device.endFrame(error),error);readback.Record();
         Check(device.present(error),error);host.WaitIdle();return readback.ReadRgb();};
     const auto sceneOnly=draw(false,false);animation.Seek(0);const auto actorFrame=draw(true,false);const auto composed=draw(true,true);
     std::cout<<"MSAA requested="<<requested<<" supported_mask="<<supported<<" actual="<<actual<<std::endl;
@@ -51,6 +69,21 @@ int main(int argc,char** argv) try {
     Check(actual==expected,"unexpected main target sample count");
     Check(sceneOnly!=actorFrame,"actor produced no visible change over scene");Check(actorFrame!=composed,"UI produced no visible change over scene and actor");
     const auto pixel=(std::size_t(5)*host.extent().width+5)*3;Check(composed[pixel]<10&&composed[pixel+1]>240&&composed[pixel+2]<10,"UI overlay pixel mismatch");
+    static_assert(SceneExtent({2732,2048},50).width==1366 && SceneExtent({2732,2048},50).height==1024);
+    for(auto percent:pal4::RenderScaleLevels){
+        scale=0; // A new request must report its actual scale, including fallback.
+        ConfigureRenderScale(device,percent);
+        const auto bare=draw(true,false,percent),hud=draw(true,true,percent);
+        Check(bare.size()==composed.size() && bare!=hud,"scaled frame lost scene or HUD");
+        // Check the exact native-pixel edges of the 5..24 px CSS rectangle.
+        for(unsigned y=5;y<25;++y)for(unsigned x=5;x<25;++x)
+            for(unsigned c=0;c<3;++c)Check(hud[(y*320+x)*3+c]==composed[(y*320+x)*3+c],"scaled HUD edge");
+        for(unsigned x:{4u,25u})for(unsigned c=0;c<3;++c)
+            Check(hud[(12*320+x)*3+c]==bare[(12*320+x)*3+c],"HUD bled into scene after upscale");
+        Check(scale==100 ? bare==actorFrame : bare!=actorFrame,"scale not applied or native path not restored");
+        std::cout<<"render_scale_percent="<<scale<<" scene="<<SceneExtent(host.extent(),scale).width
+                 <<"x"<<SceneExtent(host.extent(),scale).height<<" HUD=320x240 verified"<<std::endl;
+    }
     platform.Frames().Bind();platform.Frames().BeginFrame();platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});
     platform.Frames().Present();host.WaitIdle();
     const auto edge=pal4::sdl_game::CombatPointerGeometry::MapPointerToResponsiveCanvas(0,120,400,240);
@@ -62,12 +95,38 @@ int main(int argc,char** argv) try {
     Check(area.offset.x==0&&area.offset.y==0&&area.extent.width==400&&area.extent.height==240,"player widescreen viewport");
     platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});
     platform.Frames().Present();host.WaitIdle();Check(host.extent().width==400&&host.extent().height==240,"player platform resize");
+    // Continue through video, split captures, depth and fades at half scene resolution.
+    ConfigureRenderScale(device,50);
     GpuTestReadback videoReadback(host);videoReadback.Allocate();platform.Frames().Bind();platform.Frames().BeginFrame();
+    checkScale(50);
     const std::vector<std::uint8_t> video{255,0,0,255,255,0,0,255,255,0,0,255,255,0,0,255};platform.DrawVideoFrame(video,2,2);
     Check(device.endFrame(error),error);videoReadback.Record();Check(device.present(error),error);host.WaitIdle();const auto videoPixels=videoReadback.ReadRgb();
     const auto colorAt=[&](unsigned x,unsigned y,unsigned channel){return videoPixels[(std::size_t(y)*400+x)*3+channel];};
     Check(colorAt(200,120,0)>240&&colorAt(200,120,1)<10&&colorAt(200,120,2)<10,"video frame pixel");
     Check(colorAt(10,120,0)<10&&colorAt(10,120,1)<10&&colorAt(10,120,2)<10,"video letterbox pixel");
+    AtomicRaster depthRaster(host,device,argv[2],argv[3]);
+    constexpr std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    AtomicMesh geometry;
+    geometry.vertices={{{-.5f,-.5f,.2f},{0,0},{1,1,1,1}},
+                       {{.5f,-.5f,.2f},{0,0},{1,1,1,1}},
+                       {{0,.5f,.2f},{0,0},{1,1,1,1}}};
+    geometry.indices={0,1,2};geometry.batches={{0,3,{0,0,1,1},nullptr}};
+    // Terminal capture without a UI pass must crop the *expanded* 4:3 viewport.
+    SetMainAspect4x3(device,true);
+    const auto drawCenteredScene=[&]{
+        Check(device.beginFrame({0,0,0,255},error),error);
+        checkScale(50);
+        depthRaster.Begin();depthRaster.Draw(geometry,identity);
+    };
+    drawCenteredScene();
+    Check(device.endFrame(error),error);videoReadback.Record();Check(device.present(error),error);host.WaitIdle();
+    const auto centered=videoReadback.ReadRgb();
+    drawCenteredScene();
+    const auto terminal=CaptureAndPresent(host,device,320,240);
+    SetMainAspect4x3(device,false);
+    Check(terminal.size()==320u*240u*4u && terminal[(120*320+160)*4+2]==255,"terminal capture lost centered triangle");
+    for(unsigned y=0;y<240;++y)for(unsigned x=0;x<320;++x)for(unsigned c=0;c<3;++c)
+        Check(terminal[(y*320+x)*4+c]==centered[(y*400+40+x)*3+c],"terminal capture viewport mismatch");
     platform.Frames().Bind();platform.Frames().BeginFrame();platform.DrawVideoFrame(video,2,2);
     const auto canvas=platform.Frames().CaptureRgba();platform.Frames().Present();
     Check(canvas.size()==800u*600u*4u && canvas[(300u*800u+400u)*4u]>240 && canvas[0]<10,"logical player capture");
@@ -75,13 +134,7 @@ int main(int argc,char** argv) try {
     Check(device.endFrame(error),error);Check(device.present(error),error);const auto sceneCapture=platform.Frames().CaptureRgba();
     Check(sceneCapture==canvas,"deferred chapter-frame capture");
     platform.Frames().Bind();platform.Frames().BeginFrame();platform.DrawVideoFrame(video,2,2);
-    AtomicRaster depthRaster(host,device,argv[2],argv[3]);depthRaster.Begin();
-    constexpr std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-    AtomicMesh geometry;
-    geometry.vertices={{{-.5f,-.5f,.2f},{0,0},{1,1,1,1}},
-                       {{.5f,-.5f,.2f},{0,0},{1,1,1,1}},
-                       {{0,.5f,.2f},{0,0},{1,1,1,1}}};
-    geometry.indices={0,1,2};geometry.batches={{0,3,{0,0,1,1},nullptr}};
+    depthRaster.Begin();
     depthRaster.Draw(geometry,identity);
     unsigned firstSplitCompleted=0;
     SplitFrameForSceneCapture(device,[]{},[&]{++firstSplitCompleted;});
@@ -137,6 +190,7 @@ int main(int argc,char** argv) try {
     Check(partial[0]>100 && partial[0]<220 && !partial[1] && !partial[2],"black fade did not blend with the scene");
     Check(fadePixel(0)==std::array<std::uint8_t,3>{255,0,0},"completed fade did not reveal the scene");
 #ifdef PAL4_TEST_GPU_SCENE_CAPTURE
+    ConfigureRenderScale(device,100);
     if(actual==1){
         SDL_SetWindowSize(graphics->Window(),1280,720);SDL_PumpEvents();
         while(SDL_PollEvent(&event))platform.Frames().HandleEvent(event);
@@ -180,5 +234,19 @@ int main(int argc,char** argv) try {
         std::cout<<"GPU retained field and combat scenes, native HUD and in-pass menu readback passed\n";
     }
 #endif
+    // Opt-in: small CI desktops and software renderers need not allocate a tablet surface.
+    if(tablet){
+        SDL_SetWindowSize(graphics->Window(),2732,2048);SDL_PumpEvents();
+        while(SDL_PollEvent(&event))platform.Frames().HandleEvent(event);
+        ConfigureRenderScale(device,50);
+        platform.Frames().Bind();platform.Frames().BeginFrame();
+        checkScale(50);
+        const auto tabletScene=ActiveExtent(device);
+        sceneRenderer->Render();
+        platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});
+        Check(ActiveExtent(device).width==2732 && ActiveExtent(device).height==2048,"tablet native UI size");
+        platform.Frames().Present();host.WaitIdle();
+        std::cout<<"render_scale_percent="<<scale<<" scene="<<tabletScene.width<<"x"<<tabletScene.height<<" HUD=2732x2048 verified"<<std::endl;
+    }
     std::cout<<"Original Q01, animated 101/J08 and RmlUi composed in one Vulkan frame\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

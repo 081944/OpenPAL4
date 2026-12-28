@@ -436,11 +436,20 @@ add_library(pal4_script_sdk STATIC ${AS238_SOURCES} "${AS238}/add_on/scriptstdst
 target_include_directories(pal4_script_sdk SYSTEM PUBLIC "${AS238}/angelscript/include" "${AS238}/add_on/scriptstdstring")
 target_compile_definitions(pal4_script_sdk PUBLIC AS_MAX_PORTABILITY)
 set_target_properties(pal4_script_sdk PROPERTIES POSITION_INDEPENDENT_CODE ON)
-add_library(pal4_portable_sound STATIC ../media/audio/sound_asset.cpp ../media/audio/sound_3d.cpp)
+add_library(pal4_portable_sound STATIC ../media/audio/sound_asset.cpp ../media/audio/music_asset.cpp
+    ../media/audio/sound_3d.cpp)
 target_include_directories(pal4_portable_sound PUBLIC ..)
 target_compile_features(pal4_portable_sound PUBLIC cxx_std_20)
 target_link_libraries(pal4_portable_sound PRIVATE pal4_portable_package)
 set_target_properties(pal4_portable_sound PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(pal4_music_asset_contract EXCLUDE_FROM_ALL ../tests/media/music_asset_tests.cpp)
+    target_link_libraries(pal4_music_asset_contract PRIVATE pal4_portable_sound pal4_portable_package pal4_package_lzo)
+    if(BUILD_TESTING)
+        add_test(NAME pal4_music_asset_contract COMMAND pal4_music_asset_contract)
+        set_target_properties(pal4_music_asset_contract PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    endif()
+endif()
 add_library(pal4_audio_stream_core STATIC ../media/audio/audio_stream.cpp ../media/audio/audio_stream_update.cpp)
 target_include_directories(pal4_audio_stream_core PUBLIC ..)
 target_compile_features(pal4_audio_stream_core PUBLIC cxx_std_20)
@@ -1991,6 +2000,17 @@ set_target_properties(pal4_portable_save_snapshot PROPERTIES POSITION_INDEPENDEN
 add_executable(pal4_game_save_snapshot_contract EXCLUDE_FROM_ALL ../tests/saves/game_save_snapshot_tests.cpp)
 target_link_libraries(pal4_game_save_snapshot_contract PRIVATE pal4_portable_save_snapshot
     pal4_portable_original_database pal4_portable_arena)
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(pal4_switch_scene_fixtures EXCLUDE_FROM_ALL
+        ../ports/switch/dev_launcher/bench/scene_fixtures.cpp)
+    target_link_libraries(pal4_switch_scene_fixtures PRIVATE
+        pal4_portable_save_snapshot pal4_portable_original_database pal4_portable_arena)
+    add_executable(pal4_switch_story_cameras EXCLUDE_FROM_ALL
+        ../ports/switch/dev_launcher/bench/story_trial_tests.cpp)
+    target_compile_definitions(pal4_switch_story_cameras PRIVATE PAL4_TEST_STORY_CAMERAS=1)
+    target_include_directories(pal4_switch_story_cameras PRIVATE ..)
+    target_link_libraries(pal4_switch_story_cameras PRIVATE pal4_portable_camera_tracks pal4_portable_package)
+endif()
 target_sources(pal4_portable_chapter_host PRIVATE session/save_apply.cpp saves/save_camera_restore.cpp)
 target_link_libraries(pal4_portable_chapter_host PRIVATE pal4_portable_save_snapshot)
 

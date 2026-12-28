@@ -1,5 +1,6 @@
 #pragma once
 #include "settings_commit.h"
+#include "launcher/core/render_scale.h"
 #include "../../../game/app/sdl/render_preference_store.h"
 #include <array>
 #include <fstream>
@@ -34,7 +35,7 @@ struct LauncherSettings {
     }
 };
 
-enum class Setting { Quality, Limit, Filter, Distance, Fps, Graph, Debug, Update, Count };
+enum class Setting { Quality, Limit, Filter, Distance, Scale, Fps, Graph, Debug, Update, Count };
 inline vulkan::RenderPreferences LoadLauncherRendering(const std::filesystem::path& root) {
     // Zero in a real PAL4Render1 file is an explicit opt-out, not an unset limit.
     return vulkan::LoadRenderPreferencesOr(root,{30,1,1});
@@ -60,6 +61,7 @@ struct SettingsModel {
         case Setting::Limit: r.frameRateLimit=r.frameRateLimit==30?0:30; break;
         case Setting::Filter: r.anisotropy=Next(vulkan::AnisotropyLevels,r.anisotropy,direction); break;
         case Setting::Distance: r.renderDistance=Next(vulkan::RenderDistanceLevels,r.renderDistance,direction); break;
+        case Setting::Scale: r.renderScalePercent=Next(pal4::RenderScaleLevels,r.renderScalePercent,direction); break;
         case Setting::Fps: l.fps=!l.fps; break;
         case Setting::Graph: l.graph=!l.graph; break;
         case Setting::Debug: l.debug=!l.debug; break;

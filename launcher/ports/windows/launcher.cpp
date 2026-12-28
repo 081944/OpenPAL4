@@ -1,10 +1,12 @@
 #include "launcher.h"
 #include "jobs.h"
+#include "lan_page.h"
 #include "crash.h"
 #include "launcher/core/flow/launcher_flow.h"
 #include "paint.h"
 #include "theme.h"
 #include "update_install.h"
+#include "window_icon.h"
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shlobj.h>
@@ -53,6 +55,7 @@ struct Window {
     HFONT font{};
     ThemePreferences preferences;
     View view;
+    LanPage sharing;
     launcher::Flow flow;
     launcher::UpdateManifest manifest;
     std::shared_ptr<Worker> work;
@@ -89,6 +92,7 @@ struct Window {
         const auto versions = ui::homeVersions(PAL4_CORE_VERSION, "Windows", PAL4_LAUNCHER_VERSION);
         view.versions = {Wide(versions[0]), Wide(versions[1])};
         view.checking = !silent && flow.State().phase == Phase::Checking;
+        sharing.Show(view.page == Page::Lan);
         for (int i = Play; i < End; ++i) {
             const auto id = static_cast<Action>(i);
             bool visible = home;
@@ -99,7 +103,9 @@ struct Window {
             if (id >= Github && id <= QQ)
                 visible = view.page == Page::About;
             if (id == Back)
-                visible = !home;
+                visible = !home && !(view.page == Page::Lan && !sharing.shownCode.empty());
+            if (id == Theme && view.page == Page::Lan)
+                visible = true;
             if (id == Download)
                 visible = view.page == Page::Update && !Downloading();
             const auto button = Button(id);
@@ -108,7 +114,7 @@ struct Window {
             ShowWindow(button, visible ? SW_SHOWNA : SW_HIDE);
             InvalidateRect(button, nullptr, FALSE);
         }
-        ShowWindow(notes, home ? SW_HIDE : SW_SHOWNA);
+        ShowWindow(notes, home || view.page == Page::Lan ? SW_HIDE : SW_SHOWNA);
         if (work || upload || (home && report))
             SetTimer(hwnd, 1, 40, nullptr);
         else
@@ -119,6 +125,8 @@ struct Window {
         view.page = page;
         if (page == Page::Home) {
             flow.DismissDetails();
+        } else if (page == Page::Lan) {
+            view.heading = L"局域网共享";
         } else {
             const bool update = page == Page::Update;
             if (page == Page::About)
@@ -140,7 +148,11 @@ struct Window {
             SetWindowTextW(notes, lines.c_str());
         }
         Refresh();
-        SetFocus(Button(page == Page::Home ? Play : Back));
+        if (page == Page::Lan && !sharing.shownCode.empty())
+            SetFocus(sharing.Control(LanPage::Reject));
+        else
+            SetFocus(page == Page::Lan && IsWindowEnabled(sharing.Control(LanPage::Enabled))
+                         ? sharing.Control(LanPage::Enabled) : Button(page == Page::Home ? Play : Back));
     }
 };
 
@@ -185,6 +197,12 @@ void CreateControls(Window &w) {
                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
     w.ApplyTheme(w.preferences.Load());
     SendMessageW(w.notes, WM_SETFONT, reinterpret_cast<WPARAM>(w.font), FALSE);
+    w.sharing.Create(w.hwnd, w.font, w.view.scale);
+    for (int i = LanPage::Enabled; i < LanPage::Last; ++i)
+        if (i != LanPage::Address && i != LanPage::Peers)
+            SetWindowSubclass(w.sharing.Control(i), Hover, 1, 0);
+    w.sharing.Bind(w.directory);
+    SetTimer(w.hwnd, 2, 300, nullptr);
     w.report = FindCrash(ReportDirectory());
     w.view.report = Wide(ui::upload);
     w.RefreshData();
@@ -210,6 +228,7 @@ void BrowseFolder(Window &w) {
         if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
             w.directory = path;
             CoTaskMemFree(path);
+            w.sharing.Bind(w.directory);
             w.RefreshData();
             if (w.view.ready)
                 SavePath(w.directory.wstring());
@@ -248,10 +267,12 @@ void ImportSaves(Window &w) {
     if (w.work)
         w.work->cancelled = true;
     try {
+        if (w.sharing.service) w.sharing.service->pause();
         w.work = ImportAsync(file, save, answer == IDYES);
     } catch (...) {
         w.flow.FinishImport("worker unavailable");
         w.work.reset();
+        if (w.sharing.service) w.sharing.service->resume();
         throw;
     }
     w.silent = false;
@@ -266,7 +287,7 @@ void ManageData(Window &w) {
         HMENU handle = CreatePopupMenu();
         ~Popup() { if (handle) DestroyMenu(handle); }
     } menu;
-    constexpr int browse = 1, saves = 2;
+    constexpr int browse = 1, saves = 2, network = 3;
     RECT box{};
     if (!menu.handle || !GetWindowRect(w.Button(Data), &box))
         throw std::runtime_error("无法打开数据与存档菜单");
@@ -274,12 +295,18 @@ void ManageData(Window &w) {
         if (!AppendMenuW(menu.handle, MF_STRING, entry.saves ? saves : browse,
                          Wide(entry.saves ? entry.title : ui::chooseData).c_str()))
             throw std::runtime_error("无法添加数据与存档选项");
+    if (!AppendMenuW(menu.handle, MF_STRING, network, L"局域网共享与存档同步"))
+        throw std::runtime_error("无法添加局域网共享选项");
     TPMPARAMS params{sizeof(TPMPARAMS), box};
     const auto choice = TrackPopupMenuEx(menu.handle, TPM_RETURNCMD | TPM_NONOTIFY | TPM_CENTERALIGN,
                                          box.left + (box.right-box.left)/2, box.bottom, w.hwnd, &params);
     if (!IsWindow(w.hwnd) || w.view.page != Page::Home || w.Importing() || w.Downloading())
         return;
-    if (choice == browse)
+    if (choice == network)
+        w.PageTo(Page::Lan);
+    else if (choice && w.sharing.service && w.sharing.service->state().busy)
+        MessageBoxW(w.hwnd, L"请先等待局域网任务完成，或在局域网共享中取消传输。", L"数据与存档", MB_OK);
+    else if (choice == browse)
         BrowseFolder(w);
     else if (choice == saves)
         ImportSaves(w);
@@ -316,6 +343,14 @@ void Close(Window &w) {
 void Command(Window &w, int id) {
     if (w.Importing() || w.Downloading())
         return;
+    if (w.view.page == Page::Lan && !w.sharing.shownCode.empty() && id != Theme) {
+        if (id == IDCANCEL || id == Back) id = LanPage::Reject;
+        if (id != LanPage::Accept && id != LanPage::Reject) return;
+    }
+    if (id >= LanPage::Enabled && id < LanPage::Last) {
+        w.sharing.Command(id);
+        return;
+    }
     switch (id) {
     case Play:
     case Settings:
@@ -325,6 +360,7 @@ void Command(Window &w, int id) {
                         MB_OK | MB_ICONWARNING);
             break;
         }
+        if (w.sharing.service) w.sharing.service->pause();
         SavePath(w.directory.wstring());
         w.choice = LauncherChoice{w.directory, id == Settings};
         Close(w);
@@ -435,6 +471,7 @@ void Tick(Window &w) {
     const bool failed = !job->error.empty();
     if (w.Importing()) {
         w.flow.FinishImport(job->error);
+        if (w.sharing.service) w.sharing.service->resume();
         w.RefreshData();
         notice = failed ? L"存档导入失败：" + Wide(job->error)
                         : L"已导入 " + std::to_wstring(job->imported.savedSlots) + L" 个存档，跳过 " +
@@ -498,12 +535,17 @@ LRESULT CALLBACK Procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             const auto dc = BeginPaint(hwnd, &ps);
-            PaintBackground(dc, p->view, ps.rcPaint);
+            PaintBackground(dc, p->view, ps.rcPaint, &p->sharing.display);
             EndPaint(hwnd, &ps);
             return 0;
         }
         case WM_DRAWITEM: {
             const auto &item = *reinterpret_cast<DRAWITEMSTRUCT *>(lp);
+            if (item.CtlID >= LanPage::Enabled && item.CtlID < LanPage::Last) {
+                PaintLanControl(item, p->view, p->sharing.display,
+                                GetPropW(item.hwndItem, L"Hover") != nullptr);
+                return TRUE;
+            }
             PaintButton(item.hDC, p->view, static_cast<Action>(item.CtlID), item.itemState,
                         GetPropW(item.hwndItem, L"Hover") != nullptr);
             return TRUE;
@@ -513,6 +555,8 @@ LRESULT CALLBACK Procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SYSCOLORCHANGE:
             p->OnSystemThemeChange();
             break;
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
         case WM_CTLCOLORSTATIC: {
             auto dc = reinterpret_cast<HDC>(wp);
             const auto &palette = p->view.Colors();
@@ -523,10 +567,29 @@ LRESULT CALLBACK Procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         case WM_COMMAND:
-            if (!HIWORD(wp))
+            if (!HIWORD(wp) || (LOWORD(wp)==LanPage::Peers && HIWORD(wp)==CBN_SELCHANGE))
                 Command(*p, LOWORD(wp));
             return 0;
         case WM_TIMER:
+            if (wp == 2) {
+                if (!p->Importing()) {
+                    const auto wasBusy = p->sharing.busy;
+                    if (p->sharing.Poll()) {
+                        p->RefreshData();
+                        if (p->view.ready) SavePath(p->directory.wstring());
+                    } else if (!wasBusy && p->sharing.busy) {
+                        p->view.status = L"局域网任务进行中 · 打开「数据与存档」查看或取消";
+                        InvalidateRect(p->hwnd, nullptr, FALSE);
+                    }
+                    if (p->sharing.requested && p->view.page != Page::Lan && !p->Downloading() &&
+                        IsWindowEnabled(hwnd))
+                        p->PageTo(Page::Lan);
+                    if (p->view.page == Page::Lan &&
+                        bool(GetWindowLongPtrW(p->Button(Back), GWL_STYLE) & WS_VISIBLE) != p->sharing.shownCode.empty())
+                        ShowWindow(p->Button(Back), p->sharing.shownCode.empty() ? SW_SHOWNA : SW_HIDE);
+                }
+                return 0;
+            }
             Tick(*p);
             return 0;
         case WM_CLOSE:
@@ -534,6 +597,7 @@ LRESULT CALLBACK Procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 1);
+            KillTimer(hwnd, 2);
             DeleteObject(p->font);
             PostQuitMessage(0);
             return 0;
@@ -559,12 +623,15 @@ std::optional<LauncherChoice> ShowWindowsLauncher(const std::filesystem::path &i
         }
     } com;
     PaintSession session;
-    WNDCLASSW cls{};
+    WNDCLASSEXW cls{};
+    cls.cbSize = sizeof(cls);
     cls.lpfnWndProc = Procedure;
     cls.hInstance = GetModuleHandleW(nullptr);
     cls.lpszClassName = L"OpenPAL4WindowsLauncher";
+    cls.hIcon = WindowIcon(false);
+    cls.hIconSm = WindowIcon(true);
     cls.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+    if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         throw std::runtime_error("launcher window class failed");
     Window state;
     ThemeWatch themeWatch(state.preferences);
@@ -606,6 +673,15 @@ std::optional<LauncherChoice> ShowWindowsLauncher(const std::filesystem::path &i
         if (msg.message == WM_QUIT)
             break;
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && msg.hwnd != state.notes) {
+            if (msg.hwnd == state.sharing.Control(LanPage::Peers)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
+            if (msg.hwnd == state.sharing.Control(LanPage::Address)) {
+                SendMessageW(state.sharing.Control(LanPage::Discover), BM_CLICK, 0, 0);
+                continue;
+            }
             SendMessageW(msg.hwnd == window ? state.Button(Play) : msg.hwnd, BM_CLICK, 0, 0);
             continue;
         }

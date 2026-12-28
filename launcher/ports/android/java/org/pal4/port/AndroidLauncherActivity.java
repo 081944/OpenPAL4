@@ -2,6 +2,7 @@ package org.pal4.port;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.ClipData;
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 import static org.pal4.port.AndroidGameSettings.*;
 
@@ -47,17 +49,62 @@ public final class AndroidLauncherActivity extends Activity {
         launcher.showDisplaySettings(showFps(this), prefs.getBoolean(SHOW_FPS_GRAPH, false),
             debugMenuEnabled(this), hideDebugArrow(this), Tilt.read(prefs),
             prefs.getBoolean(MOBILE_UI, true), forceVirtualPad(this), sceneSamples(this),
-            prefs.getInt(SAMPLE_MASK, SceneSamples.UNKNOWN), fpsLimit(this), anisotropy(this), renderDistance(this),
-            (fps, graph, debug, hideArrow, tilt, mobile, forcePad, samples, limit, anisotropy, distance) -> tilt.writeTo(prefs.edit()).putBoolean(SHOW_FPS, fps)
+            prefs.getInt(SAMPLE_MASK, SceneSamples.UNKNOWN), fpsLimit(this), anisotropy(this), renderDistance(this), renderScalePercent(this),
+            (fps, graph, debug, hideArrow, tilt, mobile, forcePad, samples, limit, anisotropy, distance, scale) -> tilt.writeTo(prefs.edit()).putBoolean(SHOW_FPS, fps)
                 .putBoolean(SHOW_FPS_GRAPH, graph).putBoolean(DEBUG_MENU, debug)
                 .putBoolean(HIDE_DEBUG_ARROW, hideArrow)
                 .putBoolean(MOBILE_UI, mobile).putBoolean(FORCE_VIRTUAL_PAD, forcePad).putInt(SCENE_SAMPLES, samples)
-                .putInt(FPS_LIMIT, limit).putInt(ANISOTROPY, anisotropy).putInt(RENDER_DISTANCE, distance).apply());
+                .putInt(FPS_LIMIT, limit).putInt(ANISOTROPY, anisotropy).putInt(RENDER_DISTANCE, distance).putInt(RENDER_SCALE_PERCENT, scale).apply());
     }
     private State state;
     private AndroidLauncherView launcher;
     private AndroidLauncherView.UpdateDialog updateDialog;
     private int themeMode;
+    private LauncherLanDialog lanDialog;
+    private AlertDialog pairingDialog;
+    private String pairingShown = "";
+    private String lanProgress = "";
+    private final Runnable lanPoll = new Runnable() {
+        @Override public void run() {
+            if (state == null || state.owner != AndroidLauncherActivity.this || isFinishing() || isDestroyed()) return;
+            try {
+                if (state.lan != null) {
+                    JSONObject s = state.lan.state();
+                    if (lanDialog != null) lanDialog.refresh();
+                    String code=s.optString("pairCode");
+                    if (pairingDialog != null && !pairingDialog.isShowing()) pairingDialog = null;
+                    if (pairingDialog != null && !code.equals(pairingShown)) pairingDialog.dismiss();
+                    if (!code.isEmpty() && !code.equals(pairingShown) &&
+                            (pairingDialog == null || !pairingDialog.isShowing())) {
+                        pairingShown=code;
+                        if (lanDialog == null && state.lan != null)
+                            lanDialog = new LauncherLanDialog(AndroidLauncherActivity.this, launcher, state.lan,
+                                AndroidLauncherActivity.this::refresh);
+                        if (lanDialog != null)
+                            pairingDialog = lanDialog.showPairing(s.optString("pairName"), code,
+                                () -> lanCommand(2, code), () -> lanCommand(3, code));
+                    }
+                    if(code.isEmpty())pairingShown="";
+                    boolean busy=s.optInt("busy")!=0;
+                    // The progress label is temporary, not an import or update result.
+                    String progress = "";
+                    if (busy) {
+                        long done = s.optLong("done"), total = s.optLong("total");
+                        int percent = total > 0 ? Math.min(100, (int)(100.0 * done / total)) : 0;
+                        progress = total > 0 ? "局域网传输  ·  " + (percent / 5 * 5) + "%"
+                            : s.optString("message", "正在处理局域网传输…");
+                    }
+                    if (!progress.equals(lanProgress)) {
+                        lanProgress = progress;
+                        if (!busy && !state.waitingForDataFile && !state.busy() && !state.dataCheckRunning)
+                            checkData();
+                        else refresh();
+                    }
+                }
+            } catch (RuntimeException error) { state.message="局域网共享："+detail(error); }
+            MAIN.postDelayed(this,500);
+        }
+    };
 
     private static final class State {
         volatile AndroidLauncherActivity owner;
@@ -97,6 +144,8 @@ public final class AndroidLauncherActivity extends Activity {
         boolean importSaves; // optional content of a full game data package
         boolean savesOnly;
         boolean overwriteSaves;
+        LauncherLan lan;
+        String lanStorage;
 
         void show(String text) {
             message = text;
@@ -145,10 +194,11 @@ public final class AndroidLauncherActivity extends Activity {
         launcher = new AndroidLauncherView(this, themeMode, systemLight(getResources().getConfiguration()),
             () -> launchGame(Launch.PLAY), () -> launchGame(Launch.CONTINUE),
             this::showDisplaySettings, this::pickData, this::selectStorage,
-            this::uploadCrashReport, this::showUpdateDetails, this::cycleTheme, this::finish);
+            this::uploadCrashReport, this::showUpdateDetails, this::cycleTheme, this::finish, this::showLan);
         setContentView(launcher);
         AndroidLauncherView.enterFullscreen(getWindow());
         launcher.styleSystemBars(getWindow());
+        ensureLan();
         if (AndroidUpdateRestart.completed(this)) {
             updateCompleted();
         } else if (INSTALL_RESULT.equals(getIntent().getAction())) {
@@ -166,6 +216,8 @@ public final class AndroidLauncherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if(state.lan!=null && !state.waitingForDataFile && !state.busy())try{state.lan.resume();}catch(RuntimeException e){state.show("局域网恢复失败："+detail(e));}
+        MAIN.removeCallbacks(lanPoll);MAIN.post(lanPoll);
         AndroidUpdateRestart.dismissNotice(this);
         if (state.showDetails && updateDialog == null) showUpdateDetails();
         // A launcher resumed from Home need not go through onCreate again.
@@ -184,6 +236,40 @@ public final class AndroidLauncherActivity extends Activity {
         refresh();
     }
 
+    @Override protected void onStop() {
+        MAIN.removeCallbacks(lanPoll);
+        if(state != null && state.lan != null)try{state.lan.pause();}catch(RuntimeException e){state.message="局域网暂停失败："+detail(e);}
+        super.onStop();
+    }
+
+    private void ensureLan() {
+        String storage=requestedStorage();
+        if(state.lan!=null && storage.equals(state.lanStorage))return;
+        if (lanDialog != null) {
+            lanDialog.dismiss();
+            lanDialog = null;
+            pairingDialog = null;
+            pairingShown = "";
+        }
+        if(state.lan!=null){state.lan.close();state.lan=null;}
+        try {
+            java.io.File root=GameDataDirectory.root(getApplicationContext(),storage);
+            java.io.File privateDir=new java.io.File(getFilesDir(),"lan-"+storage);
+            state.lan=new LauncherLan(root.getAbsolutePath(),privateDir.getAbsolutePath(),Build.MODEL);
+            state.lanStorage=storage;
+        } catch(RuntimeException e){state.lanStorage=null;state.message="无法启动局域网共享："+detail(e);}
+    }
+    private void lanCommand(int command,String value){
+        try{if(state.lan!=null)state.lan.command(command,value);}catch(RuntimeException e){state.show("局域网操作失败："+detail(e));}
+    }
+    private void showLan(){
+        if(state.busy() || state.waitingForDataFile || state.dataCheckRunning)return;
+        ensureLan();if(state.lan==null){state.show("局域网服务不可用。");return;}
+        if (lanDialog == null)
+            lanDialog = new LauncherLanDialog(this, launcher, state.lan, this::refresh);
+        lanDialog.show();
+    }
+
     @Override public Object onRetainNonConfigurationInstance() { return state; }
 
     @Override public void onConfigurationChanged(Configuration configuration) {
@@ -198,6 +284,7 @@ public final class AndroidLauncherActivity extends Activity {
             launcher.setLauncherTheme(themeMode, systemLight(configuration));
             launcher.styleSystemBars(getWindow());
         }
+        if (lanDialog != null) lanDialog.onConfigurationChanged();
     }
 
     private SharedPreferences themePreferences() {
@@ -254,7 +341,9 @@ public final class AndroidLauncherActivity extends Activity {
         launcher.importData.setEnabled(canUpdate);
         launcher.renderStorage(state.pendingStorage != null ? state.pendingStorage : requestedStorage(),
             state.internalBytes, state.sdBytes, canUpdate);
-        launcher.renderData(state.dataCheckRunning ? null : state.dataError, state.message, state.transferPercent, state.exportStorage);
+        launcher.renderData(state.dataCheckRunning ? null : state.dataError,
+            lanProgress.isEmpty() || state.busy() ? state.message : lanProgress,
+            state.transferPercent, state.exportStorage);
         launcher.exit.setEnabled(!state.busy() && !state.uploadingCrash && !state.waitingForDataFile);
         launcher.renderCrash(state.crashMessage, state.crashAvailable, state.uploadingCrash || state.scanningCrash);
         if (state.initialGameFocus && state.dataError != null && !state.scanningCrash && canUpdate) {
@@ -463,6 +552,7 @@ public final class AndroidLauncherActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == STEAM_IMPORT) {
             state.waitingForDataFile = false;
+            if(state.lan!=null)state.lan.resume();
             if (result == RESULT_OK && data != null) {
                 String summary = data.getStringExtra("summary");
                 if (data.getBooleanExtra("resources", false)) checkData(Launch.CHECK, summary);
@@ -475,6 +565,7 @@ public final class AndroidLauncherActivity extends Activity {
             if (!state.waitingForDataFile) return;
             state.waitingForDataFile = false;
             if (result != RESULT_OK) {
+                if(state.lan!=null)state.lan.resume();
                 state.show("已取消选择文件。");
                 return;
             }
@@ -482,7 +573,7 @@ public final class AndroidLauncherActivity extends Activity {
             ClipData clip = data == null ? null : data.getClipData();
             if (uri == null && clip != null && clip.getItemCount() == 1)
                 uri = clip.getItemAt(0).getUri();
-            if (uri == null) state.importFailed("系统文件选择器未返回可读取的文件，请重新选择一个本地数据包。");
+            if (uri == null) {if(state.lan!=null)state.lan.resume();state.importFailed("系统文件选择器未返回可读取的文件，请重新选择一个本地数据包。");}
             else importSelectedData(uri);
             return;
         }
@@ -501,6 +592,7 @@ public final class AndroidLauncherActivity extends Activity {
             // singleTop delivers a new storage selection without replacing getIntent().
             setIntent(intent);
             state.message = "";
+            ensureLan();
             checkData();
         }
     }
@@ -581,6 +673,7 @@ public final class AndroidLauncherActivity extends Activity {
                 if (owner == null) return;
                 if (reason == null) {
                     owner.getIntent().removeExtra("storage");
+                    owner.ensureLan();
                     if (plan != null && !owner.isFinishing() && !owner.isDestroyed()) {
                         task.dataError = null;
                         owner.beginImport(plan);
@@ -711,6 +804,7 @@ public final class AndroidLauncherActivity extends Activity {
     }
 
     private void beginImport(ImportGuide.Choice plan) {
+        try{if(state.lan!=null)state.lan.pause();}catch(RuntimeException e){state.show("无法暂停局域网传输："+detail(e));return;}
         state.waitingForDataFile = true;
         refresh();
         if (plan.steam) {
@@ -721,6 +815,7 @@ public final class AndroidLauncherActivity extends Activity {
             steam.putExtra("themeMode", themeMode);
             try { startActivityForResult(steam, STEAM_IMPORT); }
             catch (RuntimeException error) {
+                if(state.lan!=null)state.lan.resume();
                 state.waitingForDataFile = false;
                 state.importFailed("无法打开 Steam 下载：" + detail(error));
                 checkData();
@@ -736,6 +831,7 @@ public final class AndroidLauncherActivity extends Activity {
             pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try { startActivityForResult(pick, PICK_USER_DATA); }
             catch (RuntimeException e) {
+                if(state.lan!=null)state.lan.resume();
                 state.waitingForDataFile = false;
                 state.importFailed("无法打开系统文件选择器：" + detail(e));
                 checkData();
@@ -811,6 +907,7 @@ public final class AndroidLauncherActivity extends Activity {
             boolean imported = success;
             boolean resumeReady = error.isEmpty() && hasBackgroundSave(context, location);
             MAIN.post(() -> {
+                if(task.lan!=null)task.lan.resume();
                 task.dataError = error;
                 task.resumeStorage = resumeReady ? location : null;
                 task.flow.finishImport(imported);
@@ -827,6 +924,7 @@ public final class AndroidLauncherActivity extends Activity {
     }
 
     private void openGame(String location, Launch launch) {
+        try{if(state.lan!=null)state.lan.pause();}catch(RuntimeException e){state.show("无法暂停局域网传输："+detail(e));return;}
         Intent next = new Intent(this, BundledGameData.hasBundle(this)
             ? OfflineInstallActivity.class : VulkanActivity.class);
         if (!INSTALL_RESULT.equals(getIntent().getAction()) && getIntent().getExtras() != null)
@@ -839,6 +937,7 @@ public final class AndroidLauncherActivity extends Activity {
         state.rescanAfterGame = true;
         try { startActivity(next); }
         catch (RuntimeException e) {
+            if(state.lan!=null)state.lan.resume();
             state.rescanAfterGame = false;
             state.show("无法启动游戏：" + detail(e));
         }
@@ -849,6 +948,9 @@ public final class AndroidLauncherActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        MAIN.removeCallbacks(lanPoll);
+        if(lanDialog!=null)lanDialog.dismiss();
+        if(pairingDialog!=null)pairingDialog.dismiss();
         if (launcher != null) launcher.dismissDialogs();
         updateDialog = null;
         if (state.owner == this) state.owner = null;
@@ -857,7 +959,7 @@ public final class AndroidLauncherActivity extends Activity {
             AndroidUpdateClient.abandon(getApplicationContext(), state.session);
             state.session = -1;
         }
-        if (!isChangingConfigurations()) state.flow.close();
+        if (!isChangingConfigurations()) {state.flow.close();if(state.lan!=null){state.lan.close();state.lan=null;}}
         super.onDestroy();
     }
 }

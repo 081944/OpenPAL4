@@ -80,6 +80,7 @@ public:
     [[nodiscard]] ScriptForwardResult Forward56(std::uint32_t actor_id, std::span<const std::uint32_t> arguments);
     [[nodiscard]] ScriptForwardResult Forward64(std::uint32_t actor_id, std::span<const std::uint32_t> arguments);
     [[nodiscard]] ScriptForwardResult Forward88(std::uint32_t actor_id, std::span<const std::uint32_t> arguments);
+    [[nodiscard]] ScriptForwardResult Forward92(std::uint32_t actor_id, std::span<const std::uint32_t> arguments);
     [[nodiscard]] ScriptForwardResult Forward104(
         std::uint32_t actor_id, std::span<const std::uint32_t> arguments);
     [[nodiscard]] ScriptForwardResult Forward108(

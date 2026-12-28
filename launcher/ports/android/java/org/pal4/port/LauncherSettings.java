@@ -44,6 +44,8 @@ final class LauncherSettings {
         new int[]{1, 2, 4, 8, 16}, new String[]{"关闭", "2×", "4×", "8×", "16×"});
     static final LauncherSettings DISTANCE = new LauncherSettings(0, "渲染距离", "距离越远，设备负载越高。",
         new int[]{1, 2, 3, 4, 5, 6, 7, 8}, new String[]{"1×", "2×", "3×", "4×", "5×", "6×", "7×", "8×"});
+    static final LauncherSettings RENDER_SCALE = new LauncherSettings(0, "渲染缩放", "降低场景分辨率可减轻设备负载；界面保持清晰。",
+        new int[]{50, 67, 75, 85, 100}, new String[]{"0.50×", "0.67×", "0.75×", "0.85×", "1.00×"});
     static final LauncherSettings MOBILE = new LauncherSettings(1, "移动端 UI 优化", "加粗游戏文字，扩大按钮和滑条的触摸范围。",
         new int[]{0, 1}, new String[]{"关闭", "开启"});
     static final LauncherSettings FORCE_PAD = new LauncherSettings(1, "强制开启虚拟按键", "连接手柄后仍显示虚拟按键。",
@@ -64,5 +66,5 @@ final class LauncherSettings {
         new int[]{0, 1}, new String[]{"关闭", "开启"});
     static final LauncherSettings HIDE_ARROW = new LauncherSettings(2, "隐藏调试菜单小箭头", "隐藏游戏画面中的悬浮入口，不改变调试功能开关。",
         new int[]{0, 1}, new String[]{"关闭", "开启"});
-    static final LauncherSettings[] ROWS = {MSAA, FPS_LIMIT, ANISOTROPY, DISTANCE, MOBILE, FORCE_PAD, EDIT_PAD, TILT, DEGREES, REVERSE, FPS, GRAPH, DEBUG_MENU, HIDE_ARROW};
+    static final LauncherSettings[] ROWS = {MSAA, FPS_LIMIT, ANISOTROPY, DISTANCE, RENDER_SCALE, MOBILE, FORCE_PAD, EDIT_PAD, TILT, DEGREES, REVERSE, FPS, GRAPH, DEBUG_MENU, HIDE_ARROW};
 }

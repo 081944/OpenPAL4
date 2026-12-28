@@ -418,7 +418,14 @@ void ActorPlayback::UnsubscribeMessageCallback(const void* owner){
     s.state.words[11]=(s.message_callback || !s.message_subscribers.empty())?Impl::fallback:0u;s.PublishImage();
 }
 void ActorPlayback::Seek(float seconds) {
-    impl_->Run([&]{Check(std::isfinite(seconds) && !impl_->state.words[15],"invalid seek during animation blend");Check(pal4::GameObjectEmbeddedAnimation::SetTime(impl_->state,seconds,*impl_),"invalid animation seek");});
+    Check(TrySeek(seconds),"invalid animation seek");
+}
+bool ActorPlayback::TrySeek(float seconds) {
+    return impl_->Run([&]{
+        Check(std::isfinite(seconds) && !impl_->state.words[15],"invalid seek during animation blend");
+        Check(impl_->clip>=0 && impl_->state.words[1],"invalid animation seek");
+        return pal4::GameObjectEmbeddedAnimation::SetTime(impl_->state,seconds,*impl_);
+    });
 }
 float ActorPlayback::Duration() const{return impl_->clip<0?0:impl_->ClipData(impl_->clip).duration;}
 bool ActorPlayback::Completed() const{return pal4::GameObjectEmbeddedAnimation::CompletedFlag(impl_->state)!=0;}

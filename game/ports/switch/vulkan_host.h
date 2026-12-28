@@ -42,6 +42,7 @@ public:
     std::uint32_t queueFamily() const noexcept override;
     VkCommandBuffer commandBuffer() const noexcept override;
     VkImage currentImage() const noexcept override;
+    bool canWriteMainImage() const noexcept override { return true; }
     VkImageView currentImageView() const noexcept override;
     VkFormat format() const noexcept override;
     VkExtent2D extent() const noexcept override;

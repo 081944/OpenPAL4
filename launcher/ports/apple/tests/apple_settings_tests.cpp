@@ -25,10 +25,14 @@ int main() {
     model::Draft draft;
     game.samples = 4;
     game.renderDistance = -1;
+    game.renderScalePercent = -1;
     game.anisotropy = 3;
     game.tiltDegrees = 100;
     draft.load(game, 2);
     assert(draft.values[spec::MSAA] == 2 && draft.values[spec::DISTANCE] == 1);
+    assert(draft.values[spec::RENDER_SCALE] == 100);
+    draft.step(spec::RENDER_SCALE, 1);
+    assert(draft.values[spec::RENDER_SCALE] == 50);
     assert(draft.values[spec::ANISOTROPY] == 1 && draft.values[spec::DEGREES] == 10);
     draft.step(spec::MSAA, 1);
     assert(draft.values[spec::MSAA] == 0);
@@ -50,6 +54,7 @@ int main() {
     draft.apply(game);
     assert(game.combatTilt && game.reverseTilt && game.tiltDegrees == 9);
     assert(game.fpsLimit == 120 && game.anisotropy == 16 && game.renderDistance == 8);
+    assert(game.renderScalePercent == 50);
     assert(game.samples == 2 && game.hideArrow && game.forceVirtualPad);
     assert(game.position == .25f && game.continueBackground);
     draft.load(game, 4);

@@ -78,6 +78,8 @@ public:
     virtual VkImageView currentImageView() const noexcept = 0;
     virtual VkFormat format() const noexcept = 0;
     virtual VkExtent2D extent() const noexcept = 0;
+    // Transfer destination usage is optional on a WSI surface.
+    virtual bool canWriteMainImage() const noexcept { return false; }
 
     virtual std::filesystem::path ResolveShaderPath(
         const std::filesystem::path& primaryShader, std::string_view filename) const {

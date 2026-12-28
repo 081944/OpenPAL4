@@ -17,7 +17,7 @@ int SampleMask() {
 }
 void SaveRows(bool renderOnly) {
     model::VisitRows(appleSettings, [&](spec::Id id, const char *key, auto value) {
-        if (renderOnly && id != spec::FPS_LIMIT && id != spec::ANISOTROPY && id != spec::DISTANCE) return;
+        if (renderOnly && id != spec::FPS_LIMIT && id != spec::ANISOTROPY && id != spec::DISTANCE && id != spec::RENDER_SCALE) return;
         if constexpr (std::is_same_v<decltype(value), bool>) [Defaults() setBool:value forKey:@(key)];
         else [Defaults() setInteger:value forKey:@(key)];
     });

@@ -18,6 +18,7 @@ sys.path[:0] = [str(repo / "launcher/ports/linux"), str(repo / "tools/portable")
 import launch
 import linux_update as updates
 import hd_ui
+import lan_service
 import pal4_data_package as package
 try:
     import desktop
@@ -55,6 +56,124 @@ class LinuxLauncher(unittest.TestCase):
             archive.writestr(package.MANIFEST, manifest)
             for name in names:
                 archive.writestr(name, b"y" if corrupt and name == "save/0.dat" else b"x")
+
+    @unittest.skipIf(desktop is None, "Tk unavailable")
+    def test_lan_pairing_buttons_during_busy_handshake(self):
+        dialog = Mock()
+        dialog.closed = False
+        dialog.state = {"enabled": True, "pairingCode": "012345", "busy": True}
+        desktop.LanDialog.update_buttons(dialog)
+        dialog.accept_button.configure.assert_called_once_with(state="normal")
+        dialog.reject_button.configure.assert_called_once_with(state="normal")
+        dialog.fetch_button.configure.assert_called_once_with(state="disabled")
+
+    @unittest.skipIf(desktop is None, "Tk unavailable")
+    def test_lan_transfer_display(self):
+        from lan_dialog import transfer_progress, peer_rows
+        self.assertEqual(transfer_progress({"busy": True, "total": 0}), (0, ""))
+        self.assertEqual(transfer_progress({"busy": True, "done": 5, "total": 4}), (1, "100%"))
+        self.assertEqual(transfer_progress({"busy": False, "done": 5, "total": 5}), (0, ""))
+        self.assertEqual(peer_rows([{"id": "peer", "name": "设备\n一", "paired": True}]),
+                         [("peer", "设备 一", "未发现地址", "已配对")])
+
+    @unittest.skipIf(desktop is None or (sys.platform != "win32" and not os.environ.get("DISPLAY")),
+                     "requires Tk and a display")
+    def test_lan_dialog_theme_selection_and_pairing(self):
+        import tkinter as tk
+        import weakref
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        app = desktop.Desktop.__new__(desktop.Desktop)
+        app.root, app.lan, app.lan_error, app.lan_state = root, Mock(), None, {}
+        app.colors = desktop.ui.palette(2, False)
+        app.theme_widgets = weakref.WeakKeyDictionary()
+        original = tk.Toplevel
+
+        def hidden(parent):
+            window = original(parent)
+            window.withdraw()
+            return window
+
+        with patch.object(tk, "Toplevel", side_effect=hidden):
+            view = desktop.LanDialog(app)
+        self.addCleanup(view.close)
+        first = {"id": "a", "name": "A", "paired": True, "address": "192.168.0.15"}
+        second = {"id": "b", "name": "B", "paired": False}
+        view.render({"enabled": True, "peers": [first, second]})
+        view.peers.selection_set("a")
+        view.render({"enabled": True, "peers": [second, first]})
+        self.assertEqual(view.selected_peer(), "a")
+        self.assertEqual(view.sync_button.winfo_manager(), "grid")
+        self.assertFalse(view.pair_button.winfo_manager())
+        app.colors = desktop.ui.palette(1, False)
+        view.render({"enabled": True, "peers": [second]})
+        self.assertIsNone(view.selected_peer())
+        self.assertEqual(view.tree_style.lookup("Lan.Treeview", "background"), app.colors.PANEL)
+        view.peers.selection_set("b")
+        view.update_buttons()
+        self.assertEqual(view.pair_button.winfo_manager(), "grid")
+        self.assertFalse(view.sync_button.winfo_manager())
+        view.render({"enabled": True, "pairingCode": "012345", "busy": True})
+        self.assertEqual(view.code.cget("text"), "012  345")
+        self.assertFalse(view.devices.winfo_manager())
+        app.lan.state.return_value = {"enabled": True, "busy": True, "done": 3, "total": 4}
+        view.accept_button.invoke()
+        app.lan.confirm.assert_called_once_with(True, "012345")
+        self.assertEqual(view.percent.cget("text"), "75%")
+        self.assertTrue(view.cancel_button.winfo_manager())
+        self.assertFalse(view.pairing.winfo_manager())
+        root.update_idletasks()
+        self.assertFalse(view.window.winfo_ismapped())
+
+    def test_lan_ctypes_adapter_marshals_state_and_actions(self):
+        class Function:
+            def __init__(self, result=0):
+                self.result = result
+                self.calls = []
+            def __call__(self, *args):
+                self.calls.append(args)
+                return self.result
+
+        library = type("Library", (), {})()
+        functions = {name: Function(result) for name, result in (
+            ("pal4_lan_create", 123), ("pal4_lan_create_error", b""),
+            ("pal4_lan_state_json", b'{"enabled":true,"peers":[]}'),
+            ("pal4_lan_last_error", b"operation failed"),
+            ("pal4_lan_configure", 0), ("pal4_lan_discover", 0),
+            ("pal4_lan_pair", 0), ("pal4_lan_confirm", 0),
+            ("pal4_lan_forget", 0), ("pal4_lan_fetch_data", 0),
+            ("pal4_lan_sync", 0), ("pal4_lan_cancel", 0),
+            ("pal4_lan_pause", 0), ("pal4_lan_resume", 0),
+            ("pal4_lan_destroy", None),
+        )}
+        for name, function in functions.items():
+            setattr(library, name, function)
+        with patch.object(lan_service.ctypes, "CDLL", return_value=library):
+            service = lan_service.LanService(self.root, self.data / "save", self.home / "lan", "测试机", ui_directory=self.home / "ui")
+            self.assertEqual(service.state(), {"enabled": True, "peers": []})
+            service.configure(True, False, True)
+            service.discover()
+            service.pair("peer-1")
+            service.confirm(True, "029182")
+            service.fetch_data("peer-1")
+            service.sync("peer-1")
+            service.cancel()
+            service.pause()
+            service.resume()
+            service.close()
+        self.assertEqual(functions["pal4_lan_create"].calls[0],
+                         (str(self.root).encode(), str(self.data / "save").encode(),
+                          str(self.home / "lan").encode(), "测试机".encode(), str(self.home / "ui").encode()))
+        self.assertEqual(functions["pal4_lan_configure"].calls[0][1:], (1, 0, 1))
+        self.assertEqual(functions["pal4_lan_confirm"].calls[0][1:], (1, b"029182"))
+        self.assertEqual(functions["pal4_lan_pair"].calls[0][1], b"peer-1")
+        self.assertIsNone(service.handle)
+
+    def test_render_scale_command_line_reaches_native_player(self):
+        with patch.object(os, "execv") as execute:
+            launch.launch(["--render-scale-percent", "75"])
+            self.assertEqual(execute.call_args.args[1][1:], ["--render-scale-percent", "75"])
 
     def test_import_then_use_directory_without_replacing_saves(self):
         self.make_package()
@@ -166,16 +285,23 @@ class LinuxLauncher(unittest.TestCase):
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_settings_select_title_screen_only_for_this_launch(self):
         view = desktop.Desktop.__new__(desktop.Desktop)
+        view.lan, view._lan_paused = Mock(), False
         view.data = self.root / "gamedata"
         view.process = None
         view.root = Mock()
-        with patch.object(desktop, "missing_files", return_value=[]), \
+        with patch.dict(os.environ, {"PAL4_RENDER_SCALE_PERCENT": "67"}), \
+             patch.object(desktop, "missing_files", return_value=[]), \
              patch.object(desktop.subprocess, "Popen") as run:
             view.settings()
+            view.lan.pause.assert_called_once_with()
+            view._resume_lan()
+            view.lan.resume.assert_called_once_with()
             self.assertEqual(run.call_args.kwargs["env"]["PAL4_LAUNCHER_SETTINGS"], "1")
+            self.assertEqual(run.call_args.kwargs["env"]["PAL4_RENDER_SCALE_PERCENT"], "67")
             view.process = None
             view.play()
             self.assertEqual(run.call_args.kwargs["env"]["PAL4_LAUNCHER_SETTINGS"], "0")
+            self.assertEqual(run.call_args.kwargs["env"]["PAL4_RENDER_SCALE_PERCENT"], "67")
 
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_missing_data_reports_actual_paths(self):
@@ -194,6 +320,7 @@ class LinuxLauncher(unittest.TestCase):
         self.assertEqual(desktop.ui_path(root), ui)
         self.assertEqual(desktop.ui_path(ui), ui)
         view = desktop.Desktop.__new__(desktop.Desktop)
+        view.lan = None
         view.data, view.ui_data, view.process, view.root = self.root, str(root), None, Mock()
         with patch.object(desktop, "missing_files", return_value=[]), patch.object(desktop.subprocess, "Popen") as run:
             view.play()
@@ -270,6 +397,10 @@ class LinuxLauncher(unittest.TestCase):
             item.parent.mkdir(parents=True, exist_ok=True)
             item.write_bytes(b"x")
         self.assertEqual(desktop.data_path(root), data)
+        self.assertEqual(desktop.missing_files(data), [])
+        (data / "music").rmdir()
+        self.assertIn("Music/ 或 Music.cpk", desktop.missing_files(data))
+        (data / "MUSIC.CPK").write_bytes(b"x")
         self.assertEqual(desktop.missing_files(data), [])
         (data / "palsound.cpk").unlink()
         self.assertIn("PALSound/ 或 PALSound.cpk", desktop.missing_files(data))
@@ -359,7 +490,8 @@ class LinuxLauncher(unittest.TestCase):
                 dialog = root.grab_current()
                 self.assertIsInstance(dialog, tk.Toplevel)
                 choices = dialog.winfo_children()
-                self.assertEqual([b.cget("text") for b in choices], [name for _, name in ui.DATA_CHOICES])
+                self.assertEqual([b.cget("text") for b in choices],
+                                 [name for _, name in ui.DATA_CHOICES] + ["局域网配对与同步"])
                 self.assertIs(root.focus_get(), choices[0])
                 target = choices[index or 0]
                 if index == 1:
@@ -393,7 +525,12 @@ class LinuxLauncher(unittest.TestCase):
                 except tk.TclError:
                     pass
             self.addCleanup(cleanup_root)
-            app = desktop.Desktop(root)
+            with patch.object(root, "iconphoto", wraps=root.iconphoto) as iconphoto:
+                app = desktop.Desktop(root)
+                iconphoto.assert_called_once()
+                default, image = iconphoto.call_args.args
+                self.assertTrue(default)
+                self.assertEqual((image.width(), image.height()), (256, 256))
             root.update()
             self.assertEqual(app.theme_mode, 0)
             self.assertEqual(app.theme_button.cget("text"), "Auto")
