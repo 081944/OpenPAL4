@@ -31,6 +31,7 @@ def run():
         subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang++", "-std=c++20", "-fobjc-arc",
                         "-target", platform.machine()+"-apple-ios15.0-simulator", "-I.",
                         "-framework", "UIKit", "-framework", "Foundation", "-framework", "QuartzCore",
+                        "-framework", "CoreGraphics",
                         str(Path(__file__).with_name("pad_tracking.mm")), "-o", str(app / "PadTest")],
                        check=True)
         udid = sim("create", "PadTracking", model, runtime)

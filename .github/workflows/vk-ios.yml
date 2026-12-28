@@ -37,6 +37,7 @@ jobs:
         run: python3 -B launcher/ports/ios/tests/run_pad_simulator.py
 
   build:
+    needs: pad-tracking
     uses: ./.github/workflows/apple.yml
     with:
       port: ios

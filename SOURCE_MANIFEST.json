@@ -59,8 +59,8 @@
     },
     {
       "path": ".github/workflows/vk-ios.yml",
-      "sha256": "6e38f5451ade18645328ecff4c555a3e8a75ba17cca28f2b35f9b438ab2c1601",
-      "bytes": 1327
+      "sha256": "025e1cb3036ec9af1f4fadc6c230fceef17b318e70e36bc145be2a57f34acbed",
+      "bytes": 1351
     },
     {
       "path": ".github/workflows/vk-linux.yml",
@@ -66904,8 +66904,8 @@
     },
     {
       "path": "launcher/ports/ios/tests/run_pad_simulator.py",
-      "sha256": "d0340354f8357f9b667a756ac9f1246ca432f5ac0a24557a346f18ce921583be",
-      "bytes": 2275
+      "sha256": "5f73e357c590e25f70428032f6bc99dc4996b1a7bea6201bad871ac79894a7e6",
+      "bytes": 2329
     }
   ]
 }
