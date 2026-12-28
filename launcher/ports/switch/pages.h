@@ -5,12 +5,19 @@
 #include <string>
 
 namespace pal4::switch_game {
-inline void Header(Screen &s, std::string_view version, int themeMode, bool themeFocused) {
+inline void Header(Screen &s, int themeMode, bool themeFocused) {
     s.rect(0, 0, W, H, s.colors.background);
     s.text(ui::titleBox.x, ui::titleBox.y, ui::title, 42, s.colors.text);
     s.text(ui::disclaimerBox.x, ui::disclaimerBox.y, ui::disclaimer, 21, s.colors.muted);
-    auto v = ui::versionBox;
-    s.text(v.x + v.w - s.measure(version, 24), v.y + 10, version, 24, s.colors.accent, v.w);
+    // Use the same two independent build inputs as About and the OTA manifest.
+    constexpr auto v = ui::versionBox;
+    static const auto versions = ui::homeVersions(PAL4_CORE_VERSION, "Switch", PAL4_SWITCH_VERSION);
+    const auto &[core, port] = versions;
+    int size = 21;
+    while (size > 12 && std::max(s.measure(core,size),s.measure(port,size)) > v.w) --size;
+    const int x = v.x + v.w - std::max(s.measure(core,size),s.measure(port,size));
+    s.text(x, v.y, core, size, s.colors.muted, v.w);
+    s.text(x, v.y + v.h/2, port, size, s.colors.muted, v.w);
     s.themeButton(themeMode, themeFocused);
 }
 
@@ -27,21 +34,35 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
         }
         s.rect(x-16,y+15,32,4,arrow);
     }
-    for (int i = 0; i < 4; ++i) {
-        auto b = ui::card(i);
-        const bool selected = focus == Item(i);
+    for (const auto &item : ui::homeItems) {
+        const auto b = item.box;
+        const bool selected = focus == Item(ui::homeIndex(item.action));
+        if (item.footer) {
+            s.button(b, item.title, selected);
+            continue;
+        }
+        const auto ink = selected ? s.colors.onPrimary : s.colors.text;
         s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
-        s.text(b.x+28, b.y+16, ui::cardTitle(i), 30, selected ? s.colors.onPrimary : s.colors.text);
-        s.text(b.x+29, b.y+63, ui::cardHint(i), 20, selected ? s.colors.onPrimary : s.colors.muted);
-        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, s.colors.onPrimary);
+        const bool data = item.action == ui::HomeAction::Data;
+        s.text(b.x+28, b.y+16, item.title, 30, ink);
+        s.text(b.x+29, b.y+63, data ? ui::localImportHint : item.hint, 20, selected ? ink : s.colors.muted);
+        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, ink);
+        if (!data) continue;
+        const std::string readiness = "SD 卡  ·  " + (missing.empty() ? std::string("游戏数据已就绪") : missing);
+        const int limit = b.w - 486;
+        const int width = std::min(limit, s.measure(readiness, 21));
+        s.text(b.x+b.w-93-width, b.y+(width == limit ? 25 : 42), readiness, 21,
+               selected ? ink : missing.empty() ? s.colors.accent : s.colors.warning, width, 2);
+        if (!selected) for (int n=0;n<12;++n) {
+            s.rect(b.x+b.w-52+n,b.y+b.h/2-12+n,4,2,s.colors.muted);
+            s.rect(b.x+b.w-52+n,b.y+b.h/2+11-n,4,2,s.colors.muted);
+        }
     }
-    const auto data = ui::statusBox;
-    s.text(data.x, data.y, missing.empty() ? "游戏数据已就绪" : missing, 20,
-           missing.empty() ? s.colors.accent : s.colors.warning, data.w);
-    if (!missing.empty() && s.measure(missing, 20) < data.w - 280)
-        s.text(data.x+data.w-255, data.y, "首次使用？点此查看帮助", 20, s.colors.accent);
-    s.text(data.x, data.y+34, status.empty() ? "A 确认     B 返回     X 检查更新" : status,
-           18, s.colors.muted, data.w);
+    const auto panel = ui::statusBox;
+    s.box(panel, s.colors.panel, s.colors.border);
+    s.text(panel.x+24, panel.y+22, status.empty() ? "A 确认     B 返回     X 检查更新" : status,
+           20, s.colors.muted, panel.w-260);
+    s.text(panel.x+panel.w-210, panel.y+22, "点击查看使用帮助", 20, s.colors.accent);
     if (extras.crash) {
         const auto c = ui::crashBox;
         const auto tint = ui::warningFill(s.colors, armTicksToNs(armGetSystemTick()) / 1000000);
@@ -50,8 +71,23 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
         s.text(c.x+265, c.y+27, "有一条待提交的崩溃记录，确认后才会上传", 20, s.colors.text);
         if (focus == Item::crash) s.text(c.x+c.w-58,c.y+22,"A",25,s.colors.warning);
     }
-    for (int i = 0; i < 3; ++i)
-        s.button(ui::footer(i), ui::footerLabels[i], focus == Item(i+4));
+}
+
+inline void ManageData(Screen &s, bool saves) {
+    s.text(72, 145, ui::dataManager, 30, s.colors.text);
+    for (int i = 0; i < int(ui::dataChoices.size()); ++i) {
+        const auto &choice = ui::dataChoices[i];
+        const auto b = ImportChoice(i);
+        const bool selected = choice.saves == saves;
+        s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
+        s.text(b.x+28, b.y+16, choice.title, 27, selected ? s.colors.onPrimary : s.colors.text);
+        s.text(b.x+28, b.y+58, choice.hint, 20, selected ? s.colors.onPrimary : s.colors.muted);
+        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, s.colors.onPrimary);
+    }
+    s.text(72, 478, "将文件放在 SD 卡根目录或 switch 目录，选择上方操作后查看可用文件。", 21, s.colors.muted);
+    s.text(72, 522, "默认保留已有存档。仅在单独导入存档时可选择备份并覆盖同名槽位。", 21, s.colors.muted);
+    s.text(72, 646, "上下选择   A 查看文件", 22, s.colors.muted);
+    s.button(Back, "B 返回");
 }
 
 inline void Progress(Screen &s, const launcher::View &view, std::string_view status) {

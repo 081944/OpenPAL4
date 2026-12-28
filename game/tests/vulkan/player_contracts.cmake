@@ -25,7 +25,8 @@ function(pal4_add_vulkan_player_contracts)
             add_test(NAME pal4-store-details COMMAND pal4-store-details-contract)
         endif()
         add_executable(pal4-touch-controls-contract
-            "${_game}/tests/ui/touch_controls_tests.cpp" "${_game}/app/sdl/touch_controls.cpp")
+            "${_game}/tests/ui/touch_controls_tests.cpp" "${_game}/app/sdl/touch_controls.cpp"
+            "${_game}/app/sdl/mobile_virtual_pad.cpp")
         target_compile_features(pal4-touch-controls-contract PRIVATE cxx_std_20)
         target_compile_definitions(pal4-touch-controls-contract PRIVATE SDL_MAIN_HANDLED)
         target_link_libraries(pal4-touch-controls-contract PRIVATE SDL2::SDL2)

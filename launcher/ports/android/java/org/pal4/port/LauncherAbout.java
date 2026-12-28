@@ -31,16 +31,16 @@ final class LauncherAbout extends LauncherSheet {
 
         LinearLayout invite = row();
         LinearLayout pitch = column();
-        add(pitch, title("加入移植团队", 16), 0);
+        add(pitch, title(JOIN_TEAM, 16), 0);
         add(pitch, muted(PORT_INVITE), 3);
         weight(invite, pitch, 0);
-        Button join = action("复制 QQ 群号\n" + QQ, true);
+        Button join = action(COPY_GROUP + "\n" + QQ, true);
         join.setOnClickListener(view -> copyGroup());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         lp.setMarginStart(dp(12));
         invite.addView(join, lp);
         add(main, invite, 14);
-        add(main, muted(TITLE + "是非官方开源项目，程序免费，不含原版游戏资源，请勿购买倒卖版本。"), 12);
+        add(main, muted(TITLE + "是" + PROJECT_NOTICE), 12);
         add(body, main, 0);
 
         LinearLayout notes = column();
@@ -49,8 +49,8 @@ final class LauncherAbout extends LauncherSheet {
         credits.setLineSpacing(dp(3), 1f);
         add(notes, credits, 5);
         add(notes, title("项目与许可", 16), 16);
-        add(notes, muted("OpenPAL4 采用 GPL-3.0-or-later 协议。" + LICENSE_NOTE
-            + "完整清单见仓库 docs/THIRD_PARTY_NOTICES.md。"), 5);
+        add(notes, muted(PROJECT_LICENSE + LICENSE_NOTE
+            + NOTICE_LOCATION), 5);
         String commit = BuildConfig.GIT_COMMIT;
         add(notes, muted("核心版本 " + BuildConfig.CORE_VERSION + "    ·    " + BuildConfig.BUILD_DATE
                 + (commit.isEmpty() ? "" : "    ·    " + commit)), 7);
@@ -63,12 +63,12 @@ final class LauncherAbout extends LauncherSheet {
         gap.setMarginStart(dp(8));
         repos.addView(link("Gitee", GITEE), gap);
         actions.addView(repos, 0, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        back.setText("鸣谢与许可");
+        back.setText(CREDITS_LABEL);
         back.setOnClickListener(v -> {
             boolean showNotes = notes.getVisibility() != View.VISIBLE;
             notes.setVisibility(showNotes ? View.VISIBLE : View.GONE);
             main.setVisibility(showNotes ? View.GONE : View.VISIBLE);
-            back.setText(showNotes ? "返回团队" : "鸣谢与许可");
+            back.setText(showNotes ? TEAM_LABEL : CREDITS_LABEL);
             scroll.scrollTo(0, 0);
         });
         primary.setText("关闭");

@@ -2,7 +2,7 @@
 
 「关于」和数据错误提示直接按 UTF-8 读取共享文案，不使用系统默认编码解释中文。Apple 构建会同时验证 iOS、macOS 的格式化结果。
 
-面向 iOS 15.0 及以上的 ARM64 真机，横屏显示。SDL2 负责窗口和输入，MoltenVK 将现有 Vulkan 渲染接到 Metal。UIKit 的单场景负责[启动器](../apple/README.md)和游戏窗口。当前工程只配置了 `iphoneos`，未接入模拟器。
+面向 iOS 15.0 及以上的 ARM64 真机，启动器支持横竖屏，游戏横屏显示。SDL2 负责窗口和输入，MoltenVK 将现有 Vulkan 渲染接到 Metal。UIKit 的单场景负责[启动器](../apple/README.md)和游戏窗口。当前工程只配置了 `iphoneos`，未接入模拟器。
 
 ## 配置工程
 
@@ -39,7 +39,7 @@ cmake -S game/ports/ios -B build/ios-check -G Ninja \
 
 内置资源版优先读取 `OpenPAL4.app/PAL4Data/` 下的 `gamedata/` 和 `mods/`。打包时从[含高清 UI 的 .pal4data 包](../../../tools/portable/PAL4_DATA_PACKAGE.md)校验并提取这两个目录，跳过存档和预览图。游戏直接读取包内文件，无需在手机上再解包。存档和日志始终写入应用沙盒。
 
-默认的小包不含游戏数据。启动器只检查已导入的资源，启动或切回前台时不会扫描共享目录。导入资源包须点「导入游戏数据」→「选择文件」，然后轻点含高清 UI 的 `PAL4.pal4data`。无需解压。
+默认的小包不含游戏数据。启动器只检查已导入的资源，启动或切回前台时不会扫描共享目录。导入资源包须点「数据与存档」→「导入游戏数据」→「选择文件」，然后轻点含高清 UI 的 `PAL4.pal4data`。无需解压。
 
 - 在手机上下载的文件可以直接从「我的 iPhone」或「下载」中选择，无需先移动文件。
 - 通过 USB 传输时，先打开一次启动器。解锁 iPhone，用 USB 连接 Mac，在访达侧栏选中 iPhone，点击「文件」，把资源包拖到 OpenPAL4 上。等文件传完后，在启动器的文件选择器中找到「我的 iPhone」→「OpenPAL4」，手动选择资源包。重签时改过应用名称的，按安装后的名称查找。

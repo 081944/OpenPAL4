@@ -9,9 +9,21 @@ namespace fs = std::filesystem;
 using namespace pal4::sdl_game;
 using namespace pal4::sdl_game::windows;
 
+void TestHomeCommands() {
+    for (const auto &item : ui::homeItems) {
+        const auto action = HomeCommand(item.action);
+        const auto box = Bounds(action);
+        if (action == End || Label(action, {}) != Wide(item.title) ||
+            box.x != item.box.x || box.y != item.box.y || box.w != item.box.w || box.h != item.box.h)
+            throw std::runtime_error("Windows launcher controls diverged from shared home layout");
+    }
+    if (Bounds(Data).w != ui::width - 2 * ui::margin)
+        throw std::runtime_error("data and saves must use one full-width button");
+}
+
 // A progress-only paint must produce the same client pixels as a fresh page,
 // even when the text shrinks or is replaced by the verification message.
-void TestProgressPaint() {
+void TestPaint() {
     PaintSession session;
     struct Canvas {
         HDC dc = CreateCompatibleDC(nullptr);
@@ -48,6 +60,21 @@ void TestProgressPaint() {
                 if (memcmp(actual.pixels, expected.pixels, size_t(width) * height * 4))
                     throw std::runtime_error("incremental download paint differs from full repaint");
             }
+            const auto lines = ui::homeVersions("9.8.7", "Windows", "1.2.3");
+            View header;
+            header.scale = scale;
+            header.theme = theme;
+            PaintButton(expected.dc, header, Version, 0, false);
+            header.versions = {Wide(lines[0]), Wide(lines[1])};
+            if (Label(Version, header) != header.versions[0] + L"\r\n" + header.versions[1])
+                throw std::runtime_error("version button must expose both lines");
+            PaintButton(actual.dc, header, Version, 0, false);
+            GdiFlush();
+            const size_t half = size_t(width) * 4 * size_t(ui::versionBox.h * scale / 2);
+            for (int i = 0; i < 2; ++i)
+                if (!memcmp(static_cast<char *>(actual.pixels) + i*half,
+                            static_cast<char *>(expected.pixels) + i*half, half))
+                    throw std::runtime_error("missing version line in Windows header");
         }
     }
 }
@@ -88,7 +115,8 @@ void TestThemePreferences() {
 }
 
 int main() {
-    TestProgressPaint();
+    TestHomeCommands();
+    TestPaint();
     TestThemePreferences();
     const std::wstring repo = L"test/OpenPAL4", host = L"raw.giteeusercontent.com";
     const auto path = ManifestPath(repo);

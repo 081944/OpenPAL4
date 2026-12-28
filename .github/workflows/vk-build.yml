@@ -35,6 +35,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify shared launcher before packaging
+        shell: bash
+        run: |
+          python -B launcher/ui/generate.py --check
+          python -B launcher/tests/test_home_layout.py
       - name: Android arm64 (unsigned)
         if: matrix.platform == 'android'
         run: bash tools/ci/android.sh "$RUNNER_TEMP/package"

@@ -1,6 +1,7 @@
 #pragma once
 #include "launcher/ui/home.h"
 #include <windows.h>
+#include <array>
 #include <string>
 
 namespace pal4::sdl_game::windows {
@@ -8,8 +9,7 @@ namespace ui = pal4::launcher::ui;
 enum Action {
     Play = 101,
     Settings,
-    Browse,
-    Import,
+    Data,
     About,
     Help,
     Exit,
@@ -26,6 +26,20 @@ enum Action {
 };
 enum class Page { Home, About, Help, Update };
 
+// The model determines display and tab order. Control IDs remain tied to
+// commands, not to their current position in the shared layout.
+constexpr Action HomeCommand(ui::HomeAction action) {
+    switch (action) {
+    case ui::HomeAction::Play: return Play;
+    case ui::HomeAction::Settings: return Settings;
+    case ui::HomeAction::Data: return Data;
+    case ui::HomeAction::About: return About;
+    case ui::HomeAction::Help: return Help;
+    case ui::HomeAction::Exit: return Exit;
+    }
+    return End;
+}
+
 inline std::string PlatformVersion(const std::string &port) { return "Windows(" + port + ")"; }
 inline std::string AboutHeading(const std::string &core, const std::string &port,
                                 const std::string &day, const std::string &revision) {
@@ -35,8 +49,9 @@ inline std::string AboutHeading(const std::string &core, const std::string &port
 
 struct View {
     Page page{Page::Home};
-    std::wstring status, path, version, report, heading;
-    bool ready{}, uploading{}, uploaded{};
+    std::wstring status, path, report, heading;
+    std::array<std::wstring,2> versions;
+    bool ready{}, uploading{}, uploaded{}, checking{};
     int theme{};
     bool systemLight{true};
     const ui::Palette &Colors() const { return ui::palette(theme, systemLight); }

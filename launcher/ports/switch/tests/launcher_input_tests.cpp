@@ -42,13 +42,33 @@ int main() {
     assert(!g.sample(1, 3, 200, 200));
     assert(!g.sample(0));
 
-    for (int i = 0; i < 7; ++i) {
-        const auto box = i < 4 ? ui::card(i) : ui::footer(i-4);
+    for (int i = 0; i < int(ui::homeItems.size()); ++i) {
+        const auto box = ui::homeItems[i].box;
         const auto hit = LauncherTap({box.x+2, box.y+30}, Page::home, false, false);
         assert(hit.action == TapAction::confirm && hit.item == Item(i));
         assert(LauncherTap({box.x, box.y+box.h}, Page::home, false, false).action == TapAction::none);
         assert(LauncherTap({box.x, box.y}, Page::home, true, false).action == TapAction::none);
     }
+    constexpr auto dataBox = ui::homeItem(ui::HomeAction::Data).box;
+    for (int x : {dataBox.x, dataBox.x + dataBox.w/2, dataBox.x + dataBox.w - 1}) {
+        const auto data = LauncherTap({x,dataBox.y},Page::home,false,false);
+        assert(data.action == TapAction::confirm && data.item == Item::data);
+    }
+    assert(LauncherTap({ui::statusBox.x,ui::statusBox.y},Page::home,false,false).item == Item::help);
+    assert(!Files(Page::manage) && !Scrollable(Page::manage));
+    for (int i = 0; i < 2; ++i) {
+        const auto b = ImportChoice(i);
+        assert(b.x==72 && b.y==214+i*126 && b.w==1136 && b.h==106);
+        for (bool hasFiles : {false,true}) {
+            const auto choice = LauncherTap({b.x,b.y},Page::manage,false,hasFiles);
+            assert(choice.action==TapAction::confirm && choice.item==(ui::dataChoices[i].saves?Item::manageSaves:Item::data));
+            assert(LauncherTap({b.x+b.w-1,b.y+b.h-1},Page::manage,false,hasFiles).item==choice.item);
+            assert(LauncherTap({b.x+b.w,b.y},Page::manage,false,hasFiles).action==TapAction::none);
+            assert(LauncherTap({b.x,b.y+b.h},Page::manage,false,hasFiles).action==TapAction::none);
+            assert(LauncherTap({b.x,b.y},Page::manage,true,hasFiles).action==TapAction::none);
+        }
+    }
+    assert(LauncherTap({Accept.x,Accept.y},Page::manage,false,true).action==TapAction::none);
     const Extras all{true, true};
     for (auto box : {ui::crashBox, ui::updateBox}) {
         Tap p{box.x+2,box.y+4};
@@ -58,10 +78,23 @@ int main() {
         assert(LauncherTap(p,Page::crash,false,false,all).action == TapAction::none);
     }
     assert(Move(Item::play,1,0,{}) == Item::settings);
-    assert(Move(Item::settings,0,1,{}) == Item::saves);
-    assert(Move(Item::saves,0,1,{}) == Item::exit);
+    for (auto item : {Item::play,Item::settings}) {
+        assert(Move(item,0,1,{}) == Item::data);
+        assert(Move(item,0,1,all) == Item::data);
+    }
+    assert(Move(Item::data,0,-1,{}) == Item::play);
+    assert(Move(Item::data,1,0,{}) == Item::data);
+    assert(Move(Item::data,-1,0,all) == Item::data);
+    assert(Move(Item::data,0,1,{}) == Item::help);
+    for (auto item : {Item::about,Item::help,Item::exit}) {
+        assert(Move(item,0,-1,{}) == Item::data);
+        assert(Move(item,0,-1,all) == Item::crash);
+    }
+    assert(Move(Item::about,-1,0,{}) == Item::exit);
+    assert(Move(Item::exit,1,0,{}) == Item::about);
     assert(Move(Item::exit,-1,0,{}) == Item::help);
-    assert(Move(Item::saves,0,1,all) == Item::crash);
+    assert(Move(Item::data,0,1,all) == Item::crash);
+    assert(Move(Item::crash,0,-1,all) == Item::data);
     assert(Move(Item::crash,0,1,all) == Item::help);
     assert(Move(Item::play,0,-1,all) == Item::theme);
     assert(Move(Item::settings,0,-1,all) == Item::update);
@@ -90,7 +123,7 @@ int main() {
     for (auto page : {Page::install,Page::details,Page::crash})
         assert(LauncherTap({115,670}, page, false, false).action == TapAction::confirm);
     assert(LauncherTap({1000,670}, Page::home, true, false).action == TapAction::back);
-    for (auto page : {Page::home,Page::data,Page::saves,Page::settings,Page::details,Page::install,
+    for (auto page : {Page::home,Page::manage,Page::data,Page::saves,Page::settings,Page::details,Page::install,
                       Page::replace,Page::about,Page::help,Page::crash}) {
         const Tap theme{ui::themeBox.x+1,ui::themeBox.y+1};
         assert(LauncherTap(theme,page,false,false).action == TapAction::theme);

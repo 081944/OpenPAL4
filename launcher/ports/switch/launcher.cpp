@@ -135,6 +135,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
     Worker worker;
     bool checking = false, downloading = false, includeSaves = false, overwriteSaves = false;
     Item focus = Item::play;
+    bool manageSaves = false;
     Page page = Page::home;
     int scroll = 0;
     bool more = false;
@@ -176,7 +177,10 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
         if (upload.valid()) keys &= HidNpadButton_Y;
         if (presented && tap && !keys) {
             const auto hit = LauncherTap(*tap, page, busy, !packages.empty(), extras);
-            if (!upload.valid() && hit.item != Item::none) focus = hit.item;
+            if (!upload.valid() && hit.item != Item::none) {
+                if (page == Page::manage) manageSaves = hit.item == Item::manageSaves;
+                else focus = hit.item;
+            }
             switch (upload.valid() && hit.action != TapAction::theme ? TapAction::none : hit.action) {
             case TapAction::confirm: keys = HidNpadButton_A; break;
             case TapAction::back: keys = HidNpadButton_B; break;
@@ -262,6 +266,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
         const int dy = bool(keys & HidNpadButton_AnyDown) - bool(keys & HidNpadButton_AnyUp);
         if (page == Page::home && (dx || dy))
             focus = Move(focus, dx, dy, extras);
+        if (page == Page::manage && dy) manageSaves = !manageSaves;
         if (Scrollable(page)) {
             if (dy < 0) scroll = std::max(0, scroll-1);
             if (dy > 0 && more) ++scroll;
@@ -287,7 +292,7 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
                 flow.CancelInstall();
                 status = "已取消安装";
             }
-            page = page == Page::replace ? Page::saves : Page::home;
+            page = page == Page::replace ? Page::saves : Files(page) ? Page::manage : Page::home;
         } else if (keys & HidNpadButton_A) {
             if (page == Page::home) {
                 scroll = 0;
@@ -302,11 +307,8 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
                     if (extras.update && flow.ShowUpdateDetails()) page = Page::details;
                     break;
                 case Item::data:
-                case Item::saves:
-                    page = focus == Item::data ? Page::data : Page::saves;
-                    packages = page == Page::data ? FindDataPackages() : FindSavePackages();
-                    selected = 0;
-                    includeSaves = overwriteSaves = false;
+                    manageSaves = ui::dataChoices.front().saves;
+                    page = Page::manage;
                     break;
                 case Item::settings: page = Page::settings; break;
                 case Item::about: page = Page::about; break;
@@ -316,8 +318,14 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
                     if (crash) page = Page::crash;
                     break;
                 case Item::theme:
+                case Item::manageSaves:
                 case Item::none: break;
                 }
+            } else if (page == Page::manage) {
+                page = manageSaves ? Page::saves : Page::data;
+                packages = manageSaves ? FindSavePackages() : FindDataPackages();
+                selected = 0;
+                includeSaves = overwriteSaves = false;
             } else if (page == Page::details && flow.BeginDownload()) {
                 status.clear();
                 downloading = updater.startDownload();
@@ -367,12 +375,14 @@ int RunLauncher(bool network, bool &performanceMode, const char *executable) {
         if ((focus == Item::update && !extras.update) || (focus == Item::crash && !extras.crash))
             focus = missing.empty() ? Item::play : Item::data;
         screen.colors = theme.colors(armTicksToNs(armGetSystemTick()) / 1000000, SystemLight);
-        Header(screen, "Switch(" PAL4_SWITCH_VERSION ")", theme.mode(),
+        Header(screen, theme.mode(),
                page == Page::home && !busy && focus == Item::theme);
         if (view.phase == launcher::Phase::Downloading || view.phase == launcher::Phase::Importing)
             Progress(screen, view, status);
         else if (page == Page::home)
             Home(screen, focus, extras, missing, checking ? "正在检查更新…" : status);
+        else if (page == Page::manage)
+            ManageData(screen, manageSaves);
         else if (Scrollable(page))
             more = InfoPage(screen, page, view.update, scroll);
         else

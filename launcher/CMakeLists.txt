@@ -4,10 +4,27 @@ include(CTest)
 include(contracts.cmake)
 if(BUILD_TESTING)
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+    foreach(part IN ITEMS adaptive_home apple_settings save_export)
+        set(target pal4_${part}_contract)
+        add_executable(${target} "ports/apple/tests/${part}_tests.cpp")
+        target_compile_features(${target} PRIVATE cxx_std_20)
+        target_include_directories(${target} PRIVATE ..)
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /utf-8 /UNDEBUG)
+        else()
+            target_compile_options(${target} PRIVATE -UNDEBUG)
+        endif()
+        add_test(NAME ${target} COMMAND ${target})
+    endforeach()
+    target_sources(pal4_save_export_contract PRIVATE core/import/save_export.cpp core/import/data_import.cpp)
+    add_test(NAME launcher_pad_bindings COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/ports/ios/tests/test_pad_contract.py")
     add_test(NAME launcher_layers COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launcher_layers.py")
     add_test(NAME launcher_generated_ui COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/generate.py" --check)
+    add_test(NAME launcher_home_layout COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_home_layout.py")
     add_test(NAME launcher_android_manifest COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
         -s "${CMAKE_CURRENT_SOURCE_DIR}/ports/android/tests" -p test_update_manifest.py)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ports/apple/tests/test_versions.py")

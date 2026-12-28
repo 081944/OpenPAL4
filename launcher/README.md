@@ -5,8 +5,8 @@
 
 ## 分层
 
-- [core](core/) 只处理流程、导入、更新清单、校验和报告协议，不创建窗口或依赖游戏。
-- [ui](ui/) 是首页布局、文案、主题与图标的唯一来源。布局值是设计坐标，原生控件负责缩放和安全区。
+- [core](core/) 只处理流程、导入与存档导出、恢复点探测、更新清单、校验和报告协议，不创建窗口或依赖游戏。
+- [ui](ui/) 定义首页共享布局规则、文案、主题与图标，生成各端使用的常量和函数，不生成整棵原生控件树。
 - [ports](ports/) 负责原生界面、系统权限、文件选择、持久化、下载和安装。平台文件夹独立于游戏宿主。
   [Apple 共用层](ports/apple/) 只编译一次进各自的应用，另有 [iOS 自签交接](ports/ios/)
   和 [macOS 文件操作](ports/macos/)。构建目标为 pal4_apple_launcher，不需要链接游戏。
@@ -17,7 +17,7 @@
 ## 外观
 
 「关于」的主要贡献者、B 站个人空间和移植招募文案来自 [home.json](ui/home.json)，
-特别鸣谢和测试反馈名单仍从项目 README 生成。Android 以可点击的贡献者卡片呈现，
+特别鸣谢和测试反馈名单仍从项目 README 生成。Android、iOS 和 macOS 以可点击的贡献者卡片呈现，
 保留仓库入口、QQ 群号复制和第三方许可说明。更新后运行 `python launcher/ui/generate.py`。
 
 首页标语为「开源免费，玩家共创，请使用正版游戏数据游玩儿」。右上角的主题按钮
@@ -41,14 +41,47 @@
 
 Switch 可触摸右上角的按钮，或在启动器内按手柄 **Y**；首页也可用方向键选中后按 **A**。
 
+## Android、iOS 和 macOS 的共用部分
+
+- [home.json](ui/home.json) 统一首页行序、横竖屏分界、边距、文案和配色。Android 用原生布局，
+  Apple 用 [adaptive_home.h](ui/adaptive_home.h) 排列相同的行。内容可滚动，崩溃提示和页脚固定。
+  有有效恢复点且游戏数据就绪才显示「继续游戏」，它不会替代「启动游戏」。
+- [settings.py](ui/settings.py) 唯一定义画面、操作、调试的顺序、说明、枚举值和选项。
+  新增设置时同步绑定 Android 的 LauncherSettingsDialog 和 Apple 的
+  [apple_settings_model.h](ports/apple/apple_settings_model.h)，并接通游戏端。选项写真实值，不写列表下标。
+  两个 Apple 平台共用 [apple_settings.mm](ports/apple/apple_settings.mm)，编辑草稿，保存后应用。
+- [pad_spec.py](ui/pad_spec.py) 统一触屏按键的三组动作、名称、图标 ID、交互提示和默认映射。
+  生成器更新 iOS 目录表和 Android 两个 Java 文件中的标记段。编辑器分别调用原生 UI，
+  游戏共用 [mobile_virtual_pad.cpp](../game/app/sdl/mobile_virtual_pad.cpp) 进行按键分发和切页失效处理。
+- 修改上述定义后统一运行 `python -B launcher/ui/generate.py`。打包前的 `--check` 会检查全部输出，
+  不会自动覆盖提交中的差异。布局测试使用临时改动验证 C++ / Java 绑定，不只检查截图或文件时间。
+  `cmake -S launcher -B build/launcher`、`cmake --build build/launcher -j4` 和
+  `ctest --test-dir build/launcher --output-on-failure` 可在非 Apple 主机测试布局、设置、存档往返和导航。
+  UIKit / AppKit 与设备生命周期仍需对应 Apple 构建和设备测试。
+
 ## 维护界面
 
-- [ui/home.json](ui/home.json) 定义 PC Mod 管理器配色、卡片顺序、桌面端替换项、
-  标题、声明、链接、支持群、帮助及提示周期。以 1280×720 为基准，Windows 与
-  Switch 共用矩形和命中区域，Android 与 Linux 的原生控件按屏幕和字体重排。
+- 六个图形入口（Windows、Linux、Android、iOS、macOS、Switch）读取同一份
+  [ui/home.json](ui/home.json) 的生成结果。调整首页时只改 `layout.header`、`layout.rows`、
+  `actions`、`versionLines`、`dataMenu` 和 `colors`，不要在某个原生入口另排一套按钮。
+  首页包含 Core / 平台双行版本、主题与更新、声明、启动和设置、「数据与存档」整行、
+  状态、待提交崩溃报告及页脚。数据与存档的二级选项按语义绑定，不按按钮序号判断业务。
+- [布局编译器](ui/home_layout.py) 从行高、间距、边距和行内顺序推导 1280×720 基准矩形，
+  同时输出原生重排所需的行序。Windows、Apple、Switch 从同一组控件生成绘制区域或命中区域；
+  Apple 和 Switch 还共用[手柄焦点导航](ui/home_navigation.h)。Android 按安全区和字号折行，
+  Linux 使用 Tk 网格，二者都从生成的行模型装配控件。
+- 平台只选择能力、绑定行为和实现原生控件。例如 iOS 无退出操作，由公共层重新分配页脚；
+  Android 另有存储位置切换；三端都支持后台继续游戏；Windows、Linux 可选择游戏目录；
+  Switch 只支持 SD 卡本地导入。更换原生文件选择器不需要修改公共布局。
+  添加新控件种类或行为时，先定义它的绑定和可见性，再更新各适配端；未知、重复、遗漏、
+  越界和重叠的布局不会生成。
 - [ui/generate.py](ui/generate.py) 从上述配置和[项目鸣谢](../README.md#鸣谢)生成
   C++、Java 和 Python 定义。修改后在仓库根运行 `python launcher/ui/generate.py`
-  并一并提交生成文件；客户端不需要读取 JSON、README 或联网获取鸣谢。
+  并一并提交生成文件；运行 `python -B launcher/ui/generate.py --check` 和
+  `python -B launcher/tests/test_home_layout.py`。后者在临时模板里交换行、调换按钮和导入选项，
+  修改边距、配色及版本格式，检查三种绑定是否随之变化。两个检查均已纳入 CTest 和 VK、Apple 打包前检查。
+  有 JDK 时编译并执行测试布局的 Java 绑定，Linux 上有 C++20 编译器时还会验证调序后的触摸和手柄映射。
+  客户端不需要读取 JSON、README 或联网获取鸣谢。
   Switch 的[项目二维码](ports/switch/gitee_qr.h)指向 Gitee，不是 QQ 群邀请链接。
 - 关于页分别显示核心版本、当前 Port 版本、构建日期及可取得的 Git 提交号；没有版本元数据时
   不把其他平台的版本号当作本机版本。Android、Apple、Switch、Windows、Linux 各自负责
@@ -97,7 +130,7 @@ C++ 共享层不创建窗口、不发起 HTTP 请求，也不启动游戏。界�
 | 入口 | 数据 | 更新渠道与交付 |
 |---|---|---|
 | [Android](../game/ports/android/README.md) | 系统文件选择器，content URI 顺序读取 | android.json，APK 比较 versionCode；系统安装器、受限时通知返回 |
-| [iOS 和 macOS](../game/ports/apple/README.md) | 系统文件选择器，单独导入数据或存档 | 主仓自动构建按 ios、macos-arm64、macos-x86_64 检查；iOS 自签工具或分享，Mac 校验并自动安装重启 |
+| [iOS 和 macOS](../game/ports/apple/README.md) | 系统文件选择器，可导入数据、导入和导出存档 | 主仓自动构建按 ios、macos-arm64、macos-x86_64 检查；iOS 自签工具或分享，Mac 校验并自动安装重启 |
 | [Switch](../game/ports/switch/README.md) | SD 卡，兼容原来的资源和存档分离路径 | switch.json，NRO 校验、备份、替换，能自动重载时重载 |
 | [Windows VK](../game/ports/windows_vulkan/README.md) | 选本机 gamedata，没有完整游戏包导入 | windows.json，ZIP 校验后自动安装重启；带参数启动绕过窗口 |
 | [桌面 Linux](../game/ports/linux/README.md) | 选本机 gamedata，支持单独导入存档，命令行兼容包导入 | linux.json，图形启动器校验后自动安装重启；带参数启动保留原 CLI |

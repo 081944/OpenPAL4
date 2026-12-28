@@ -50,6 +50,19 @@ def port_label():
     return f"Linux({PORT_VERSION})"
 
 
+def home_rows():
+    """Keep native controls in the shared order, excluding unsupported rows/slots."""
+    heights = {item.action: item.box[3] for item in ui.HOME_ITEMS}
+    header = (ui.TITLE_BOX, ui.VERSION_BOX, ui.THEME_BOX, ui.UPDATE_BOX)
+    top = min(box[1] for box in header)
+    heights.update(title=max(box[1]+box[3] for box in header) - top,
+                   disclaimer=ui.DISCLAIMER_BOX[3], status=ui.STATUS_BOX[3], crash=ui.CRASH_BOX[3])
+    for row, gap in zip(ui.HOME_ROWS, ui.HOME_GAPS):
+        fields = tuple(name for name in row if name not in ("storage", "resume"))
+        if fields:
+            yield fields, gap + (top if "title" in fields else 0), heights[fields[0]]
+
+
 def about_text():
     return (f"核心 {CORE_VERSION}  ·  {port_label()}\n"
             f"构建日期：{BUILD_DAY}  提交：{BUILD_REV}\n\n" + ui.ABOUT)
@@ -355,49 +368,77 @@ class Desktop:
         root.geometry(f"{ui.WIDTH}x{ui.HEIGHT}")
         root.minsize(800, 600)
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)
-        top = self.style(tk.Frame(root, padx=ui.TITLE_BOX[0], pady=18), bg="BACKGROUND")
-        top.grid(row=0, column=0, sticky="ew")
-        self.style(tk.Label(top, text=ui.TITLE, font=("sans", 22, "bold")), bg="BACKGROUND", fg="TEXT").pack(side="left")
+        # One frame per visible row keeps tab traversal and geometry in sync.
+        rows = {}
+        layout = []
+        for number, (fields, gap, height) in enumerate(home_rows()):
+            row = self.style(tk.Frame(root), bg="BACKGROUND")
+            row.grid(row=number, column=0, sticky="nsew")
+            layout.append((row, gap, height))
+            for column, name in enumerate(fields):
+                rows[name] = row, column, len(fields)
+        root.rowconfigure(len(layout), weight=1)
+
+        def resize(event=None):
+            if event and event.widget is not root:
+                return
+            # Preserve the template dimensions at design size. On smaller
+            # screens the widgets' native font metrics take precedence.
+            scale = min(1, event.height / ui.HEIGHT) if event else 1
+            margin = round(ui.MARGIN * min(1, event.width / ui.WIDTH)) if event else ui.MARGIN
+            for number, (row, gap, height) in enumerate(layout):
+                row.grid_configure(padx=margin, pady=(round(gap * scale), 0))
+                root.rowconfigure(number, minsize=round((height+gap) * scale))
+
+        resize()
+        root.bind("<Configure>", resize, add="+")
+        top = rows["title"][0]
+        self.style(tk.Label(top, text=ui.TITLE, font=("sans", 22, "bold")), bg="BACKGROUND", fg="TEXT").pack(side="left", expand=True, anchor="w")
+        self.version = self.style(tk.Label(top, text="\n".join(ui.home_versions(CORE_VERSION, "Linux", PORT_VERSION)),
+                                           justify="right"), bg="BACKGROUND", fg="MUTED")
+        self.version.pack(side="left")
         self.theme_button = self.style(tk.Button(top, command=self.cycle_theme, relief="flat", cursor="hand2", takefocus=True, borderwidth=0, highlightthickness=1, padx=0, pady=0, compound="center"), bg="PANEL", fg="TEXT", activebackground="PANEL", activeforeground="TEXT", highlightbackground="BORDER", highlightcolor="ACCENT")
         for key in ("<KeyPress-space>", "<KeyPress-Return>"):
             self.theme_button.bind(key, self.theme_key)
         self.update_theme_button()
-        self.theme_button.pack(side="right", padx=(16, 0))
+        self.theme_button.pack(side="left", padx=(16, 0))
         self.bundle = Path(__file__).resolve().parent
         self.available = None
         if (self.bundle / "OpenPAL4").is_file() and (self.bundle / "port_version.py").is_file():
             self.update_button = self.style(tk.Button(top, text="检查更新", command=self.check_update,
                 relief="flat", cursor="hand2"), bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER")
-            self.update_button.pack(side="right", padx=(12, 0))
+            self.update_button.pack(side="left", padx=(12, 0))
             root.after_idle(lambda: self.check_update(automatic=True))
-        self.style(tk.Label(top, text=port_label()), bg="BACKGROUND", fg="MUTED").pack(side="right")
-        body = self.style(tk.Frame(root, padx=ui.CARD_BASE[0]), bg="BACKGROUND")
-        body.grid(row=1, column=0, sticky="nsew")
-        body.columnconfigure((0, 1), weight=1, uniform="cards")
-        self.style(tk.Label(body, text=ui.DISCLAIMER, wraplength=800, justify="left"), bg="BACKGROUND", fg="MUTED").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 16))
-        for i, callback in enumerate((self.play, self.settings, self.choose_data, self.choose_saves)):
-            background = "PRIMARY" if i == 0 else "PANEL"
-            card = self.style(tk.Frame(body, highlightthickness=1, padx=25, pady=16, cursor="hand2"), bg=background, highlightbackground="BORDER")
-            card.grid(row=1 + i // 2, column=i % 2, sticky="nsew",
-                      padx=ui.COLUMN_GAP // 4, pady=ui.ROW_GAP // 2, ipady=3)
-            icon = self.style(tk.Canvas(card, width=48, height=48, highlightthickness=0, cursor="hand2"), bg=background)
-            icon.pack(side="left", padx=(0, 22))
-            self.draw_icon(icon, i)
-            self.icons.append((icon, i))
-            labels = self.style(tk.Frame(card, cursor="hand2"), bg=background)
-            labels.pack(side="left", fill="x", expand=True)
-            title = self.style(tk.Label(labels, text=ui.CARD_TITLES[i], font=("sans", 16, "bold"), cursor="hand2"), bg=background, fg="ON_PRIMARY" if i == 0 else "TEXT")
-            title.pack(anchor="w")
-            hint = self.style(tk.Label(labels, text=ui.CARD_HINTS[i], wraplength=340, justify="left", cursor="hand2"), bg=background, fg="ON_PRIMARY" if i == 0 else "MUTED")
-            hint.pack(anchor="w", pady=(4, 0))
-            for widget in (card, icon, labels, title, hint):
-                widget.bind("<Button-1>", lambda event, action=callback: action())
-        self.status = self.style(tk.Label(body, justify="left", anchor="w", wraplength=800), bg="BACKGROUND", fg="TEXT")
-        self.status.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        self.style(tk.Label(rows["disclaimer"][0], text=ui.DISCLAIMER, wraplength=640, justify="left"),
+                   bg="BACKGROUND", fg="MUTED").pack(side="left")
+        actions = {"play": self.play, "settings": self.settings, "data": self.data_manager,
+                   "about": self.about, "help": self.help, "exit": root.destroy}
+        self.home_buttons = {}
+        for item in ui.HOME_ITEMS:
+            parent, column, count = rows[item.action]
+            parent.columnconfigure(column, weight=1, uniform="actions")
+            callback = actions[item.action]
+            if item.footer:
+                button = self.style(tk.Button(parent, text=item.title, command=callback, relief="flat",
+                                    cursor="hand2", takefocus=True, font=("sans", 14, "bold"), pady=12),
+                                    bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER",
+                                    highlightcolor="ACCENT", highlightbackground="BORDER")
+                button.bind("<Return>", lambda event, b=button: b.invoke())
+            else:
+                button = self.home_card(parent, item, callback)
+            gap = (ui.FOOTER_GAP if item.footer else ui.COLUMN_GAP) // 2
+            button.grid(row=0, column=column, sticky="nsew",
+                        padx=(gap if column else 0, gap if column+1 < count else 0))
+            parent.rowconfigure(0, weight=1)
+            self.home_buttons[item.action] = button
+        body = rows["status"][0]
+        body.columnconfigure(1, weight=1)
+        self.status = self.style(tk.Label(body, justify="left", anchor="w", wraplength=ui.STATUS_BOX[2]), bg="BACKGROUND", fg="TEXT")
+        self.status.grid(row=0, column=0, columnspan=2, sticky="ew")
+        body.bind("<Configure>", lambda e: self.status.configure(wraplength=max(1, e.width-4)))
         self.details_button = self.style(tk.Button(body, text="查看缺失文件详情", command=self.show_missing, relief="flat", cursor="hand2"), bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER")
         ui_actions = self.style(tk.Frame(body), bg="BACKGROUND")
-        ui_actions.grid(row=4, column=1, sticky="e", pady=(6, 0))
+        ui_actions.grid(row=1, column=1, sticky="e", pady=(6, 0))
         self.ui_buttons = []
         for label, action in (("下载并安装高清界面", self.download_ui),
                               ("选择高清 ZIP", self.choose_ui_zip), ("选择目录", self.choose_ui)):
@@ -406,16 +447,44 @@ class Desktop:
                                 activebackground="HOVER", activeforeground="ON_HOVER")
             button.pack(side="left", padx=(6, 0))
             self.ui_buttons.append(button)
-        self.upload_button = self.style(tk.Button(body, text=ui.UPLOAD, command=self.upload, relief="flat"), bg="WARNING_PANEL", fg="TEXT", activebackground="WARNING_PULSE", activeforeground="TEXT")
+        self.upload_button = self.style(tk.Button(rows["crash"][0], text=ui.UPLOAD, command=self.upload, relief="flat"), bg="WARNING_PANEL", fg="TEXT", activebackground="WARNING_PULSE", activeforeground="TEXT")
         if self.report:
-            self.upload_button.grid(row=5, column=0, sticky="w")
+            self.upload_button.grid(row=0, column=0, sticky="w")
             self.pulse()
-        footer = self.style(tk.Frame(root, padx=ui.FOOTER_BASE[0], pady=22), bg="BACKGROUND")
-        footer.grid(row=2, column=0, sticky="ew")
-        footer.columnconfigure((0, 1, 2), weight=1, uniform="footer")
-        for i, (label, action) in enumerate(zip(ui.FOOTER, (self.about, self.help, root.destroy))):
-            self.style(tk.Button(footer, text=label, command=action, relief="flat", font=("sans", 14, "bold"), pady=12), bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER").grid(row=0, column=i, padx=6, sticky="ew")
         self.refresh()
+        self.home_buttons["play"].focus_set()
+
+    def home_card(self, parent, item, callback):
+        primary = item.action == "play"
+        background = "PRIMARY" if primary else "PANEL"
+        card = self.style(tk.Frame(parent, highlightthickness=2, padx=20, pady=16,
+                                   takefocus=True, cursor="hand2"), bg=background,
+                          highlightbackground="BORDER", highlightcolor="ACCENT")
+        icon = self.style(tk.Canvas(card, width=48, height=48, highlightthickness=0,
+                                    takefocus=False, cursor="hand2"), bg=background)
+        icon.pack(side="left", padx=(0, 18))
+        self.draw_icon(icon, item.action)
+        self.icons.append((icon, item.action))
+        labels = self.style(tk.Frame(card, cursor="hand2"), bg=background)
+        labels.pack(side="left", fill="x", expand=True)
+        title = self.style(tk.Label(labels, text=item.title, font=("sans", 16, "bold"), cursor="hand2"),
+                           bg=background, fg="ON_PRIMARY" if primary else "TEXT")
+        title.pack(anchor="w")
+        hint = self.style(tk.Label(labels, text=item.hint, wraplength=item.box[2]-110, justify="left", cursor="hand2"),
+                          bg=background, fg="ON_PRIMARY" if primary else "MUTED")
+        hint.pack(anchor="w", pady=(4, 0))
+        labels.bind("<Configure>", lambda e: hint.configure(wraplength=max(1, e.width-4)))
+
+        def activate(event):
+            card.focus_set()
+            callback()
+            return "break"
+
+        for widget in (card, icon, labels, title, hint):
+            widget.bind("<Button-1>", activate)
+        for key in ("<Return>", "<space>"):
+            card.bind(key, activate)
+        return card
 
     def check_update(self, automatic=False):
         if self.available:
@@ -499,9 +568,9 @@ class Desktop:
         for widget, roles in self.theme_widgets.items():
             if widget.winfo_exists():
                 widget.configure(**{option: getattr(self.colors, role) for option, role in roles.items()})
-        for canvas, index in self.icons:
+        for canvas, action in self.icons:
             if canvas.winfo_exists():
-                self.draw_icon(canvas, index)
+                self.draw_icon(canvas, action)
         self.update_theme_button()
         self.refresh_status_color()
 
@@ -552,22 +621,18 @@ class Desktop:
         if event.widget is self.root:
             self.theme_monitor.close()
 
-    def draw_icon(self, canvas, index):
+    def draw_icon(self, canvas, action):
         canvas.delete("all")
-        color = self.colors.ON_PRIMARY if index == 0 else self.colors.ACCENT
-        if index == 0:
+        color = self.colors.ON_PRIMARY if action == "play" else self.colors.ACCENT
+        if action == "play":
             canvas.create_polygon(8, 4, 8, 44, 41, 24, fill=color, outline="")
-        elif index == 1:
+        elif action == "settings":
             for y, x in ((10, 15), (24, 31), (38, 15)):
                 canvas.create_line(3, y, 45, y, fill=color, width=3)
                 canvas.create_oval(x-5, y-5, x+5, y+5, fill=self.colors.PANEL, outline=color, width=3)
-        elif index == 2:
+        elif action == "data":
             canvas.create_line(3, 39, 3, 9, 17, 9, 22, 14, 43, 14, 39, 39, 3, 39, fill=color, width=3, joinstyle="round")
             canvas.create_line(3, 39, 9, 20, 43, 20, fill=color, width=3)
-        else:
-            canvas.create_line(24, 3, 24, 31, 13, 20, fill=color, width=3)
-            canvas.create_line(24, 31, 35, 20, fill=color, width=3)
-            canvas.create_line(5, 32, 5, 42, 43, 42, 43, 32, fill=color, width=3)
 
     @staticmethod
     def read_json(path):
@@ -590,7 +655,7 @@ class Desktop:
         self.status.configure(text=text)
         self.refresh_status_color()
         if self.missing:
-            self.details_button.grid(row=4, column=0, sticky="w", pady=(6, 0))
+            self.details_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
         else:
             self.details_button.grid_remove()
 
@@ -627,6 +692,36 @@ class Desktop:
         dialog.grab_set()
         self.root.wait_window(dialog)
         return result[0]
+
+    def data_manager(self):
+        dialog = self.style(tk.Toplevel(self.root), bg="BACKGROUND")
+        dialog.title(next(item.title for item in ui.HOME_ITEMS if item.action == "data"))
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+
+        def finish(action=None):
+            # Return focus while Tk still owns it. Destroying an active
+            # toplevel first can leave X11 with no focused application.
+            dialog.grab_release()
+            self.home_buttons["data"].focus_set()
+            dialog.destroy()
+            if action:
+                action()
+            return "break"
+
+        for index, (saves, label) in enumerate(ui.DATA_CHOICES):
+            action = self.choose_saves if saves else self.choose_data
+            button = self.style(tk.Button(dialog, text=label, command=lambda fn=action: finish(fn),
+                                width=28, pady=10, cursor="hand2", takefocus=True, relief="flat"),
+                                bg="PANEL", fg="TEXT", activebackground="HOVER", activeforeground="ON_HOVER",
+                                highlightcolor="ACCENT", highlightbackground="BORDER")
+            button.pack(padx=20, pady=10)
+            button.bind("<Return>", lambda event, fn=action: finish(fn))
+            if not index:
+                button.focus_set()
+        dialog.protocol("WM_DELETE_WINDOW", finish)
+        dialog.bind("<Escape>", lambda event: finish())
+        dialog.grab_set()
 
     def choose_data(self):
         selected = filedialog.askdirectory(title="选择游戏根目录或 gamedata 目录")
@@ -742,7 +837,7 @@ class Desktop:
                 self.write_json(self.report_path, report)
             except OSError as error:
                 self.show_text("保存错误报告失败", str(error))
-            self.upload_button.grid(row=5, column=0, columnspan=2, sticky="w")
+            self.upload_button.grid(row=0, column=0, sticky="w")
             self.pulse()
         elif code > 0 and not report:
             self.show_text("游戏已退出", f"游戏退出码：{code}。请查看日志排查。")

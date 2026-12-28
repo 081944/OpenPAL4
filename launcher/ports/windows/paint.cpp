@@ -79,18 +79,18 @@ void Icon(gd::Graphics &g, Action id, unsigned ink) {
             g.DrawEllipse(&pen, x - 5, y - 5, 10, 10);
             g.DrawLine(&pen, x + 5, y, 45, y);
         }
-    } else if (id == Browse) {
+    } else if (id == Data) {
         gd::Point folder[]{{3, 40}, {3, 8}, {18, 8}, {23, 14}, {42, 14}, {42, 21}, {45, 21}, {40, 40}};
         g.DrawPolygon(&pen, folder, 8);
         g.DrawLine(&pen, 4, 39, 9, 21);
         g.DrawLine(&pen, 9, 21, 42, 21);
-    } else {
-        g.DrawLine(&pen, 24, 4, 24, 31);
-        g.DrawLine(&pen, 13, 20, 24, 31);
-        g.DrawLine(&pen, 35, 20, 24, 31);
-        gd::Point tray[]{{5, 30}, {5, 41}, {43, 41}, {43, 30}};
-        g.DrawLines(&pen, tray, 4);
     }
+}
+const ui::HomeItem *HomeEntry(Action id) {
+    for (const auto &item : ui::homeItems)
+        if (HomeCommand(item.action) == id)
+            return &item;
+    return nullptr;
 }
 } // namespace
 
@@ -102,10 +102,8 @@ PaintSession::PaintSession() {
 PaintSession::~PaintSession() { gd::GdiplusShutdown(token); }
 
 ui::Rect Bounds(Action id) {
-    if (id >= Play && id <= Import)
-        return ui::card(id - Play);
-    if (id >= About && id <= Exit)
-        return ui::footer(id - About);
+    if (const auto *item = HomeEntry(id))
+        return item->box;
     switch (id) {
     case Version:
         return ui::versionBox;
@@ -122,21 +120,19 @@ ui::Rect Bounds(Action id) {
     case QQ:
         return {540, 608, 284, 76};
     case Back:
-        return ui::footer(2);
+        return ui::homeItem(ui::HomeAction::Exit).box;
     case Download:
-        return ui::footer(0);
+        return ui::homeItem(ui::HomeAction::About).box;
     default:
         return {};
     }
 }
 std::wstring Label(Action id, const View &view) {
-    if (id >= Play && id <= Import)
-        return Wide(ui::cardTitle(id - Play, true));
-    if (id >= About && id <= Exit)
-        return Wide(ui::footerLabels[id - About]);
+    if (const auto *item = HomeEntry(id))
+        return Wide(item->title);
     switch (id) {
     case Version:
-        return view.version;
+        return view.versions[0] + L"\r\n" + view.versions[1];
     case Theme:
         return Wide(ui::themeLabel(view.theme));
     case Update:
@@ -191,7 +187,8 @@ static void RenderBackground(HDC dc, const View &view, int x, int y, bool progre
     Text(g, Wide(ui::disclaimer), ui::disclaimerBox, 21, palette.muted);
     if (view.page == Page::Home) {
         auto r = ui::statusBox;
-        Text(g, view.status, {r.x, r.y, r.w, 36}, 22, view.ready ? palette.accent : palette.warning, true);
+        Text(g, view.checking ? L"正在检查更新…" : view.status, {r.x, r.y, r.w, 36}, 22,
+             view.checking || view.ready ? palette.accent : palette.warning, true);
         Text(g, view.path, {r.x, r.y + 36, r.w, 32}, 19, palette.muted, false, gd::StringAlignmentNear, true);
         if (view.uploaded)
             Text(g, view.report, ui::crashBox, 22, palette.accent, false, gd::StringAlignmentCenter);
@@ -223,7 +220,10 @@ static void RenderButton(HDC dc, const View &view, Action id, unsigned state, bo
     const bool hot = hover || (state & ODS_FOCUS);
     const auto label = Label(id, view);
     if (id == Version) {
-        Text(g, label, box, 23, hot ? palette.accent : palette.muted, false, gd::StringAlignmentFar);
+        const int split = box.h / 2;
+        const auto ink = hot ? palette.accent : palette.muted;
+        Text(g, view.versions[0], {0, 0, box.w, split}, 19, ink, false, gd::StringAlignmentFar);
+        Text(g, view.versions[1], {0, split, box.w, box.h-split}, 19, ink, false, gd::StringAlignmentFar);
         return;
     }
     const bool primary = id == Play || id == Download || id == Update;
@@ -247,9 +247,9 @@ static void RenderButton(HDC dc, const View &view, Action id, unsigned state, bo
     }
     Box(g, box, fill, border);
     const auto icon = primary || hot || selected ? ink : palette.accent;
-    if (id >= Play && id <= Import) {
-        Text(g, label, {104, 15, 420, 46}, 29, ink, true);
-        Text(g, Wide(ui::cardHint(id - Play, true)), {104, 59, 420, 36}, 20,
+    if (const auto *item = HomeEntry(id); item && !item->footer) {
+        Text(g, label, {104, 15, box.w-136, 46}, 29, ink, true);
+        Text(g, Wide(item->hint), {104, 59, box.w-136, 36}, 20,
              primary || hot || selected ? ink : palette.muted);
         g.TranslateTransform(30, 32);
         Icon(g, id, icon);

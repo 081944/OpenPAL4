@@ -51,6 +51,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify shared launcher before packaging
+        run: |
+          python3 -B launcher/ui/generate.py --check
+          python3 -B launcher/tests/test_home_layout.py
+          python3 -B launcher/ports/ios/tests/test_pad_contract.py
+          python3 -B launcher/tests/test_launcher_layers.py
+          for contract in launcher/ports/apple/tests/{adaptive_home,apple_settings} game/ports/apple/tests/{combat_tilt,background_session,apple_render_settings}; do
+            clang++ -std=c++20 -I. "$contract"_tests.cpp -o "$RUNNER_TEMP/check-launcher"
+            "$RUNNER_TEMP/check-launcher"
+          done
+          clang++ -std=c++20 -I. launcher/ports/apple/tests/save_export_tests.cpp \
+            launcher/core/import/{save_export,data_import}.cpp -o "$RUNNER_TEMP/check-saves"
+          "$RUNNER_TEMP/check-saves"
+
       - name: Prepare shader compiler
         run: |
           xcodebuild -version

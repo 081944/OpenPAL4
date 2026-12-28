@@ -86,6 +86,9 @@ struct Window {
     }
     void Refresh() {
         const bool home = view.page == Page::Home;
+        const auto versions = ui::homeVersions(PAL4_CORE_VERSION, "Windows", PAL4_LAUNCHER_VERSION);
+        view.versions = {Wide(versions[0]), Wide(versions[1])};
+        view.checking = !silent && flow.State().phase == Phase::Checking;
         for (int i = Play; i < End; ++i) {
             const auto id = static_cast<Action>(i);
             bool visible = home;
@@ -160,16 +163,20 @@ LRESULT CALLBACK Hover(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
 }
 
 void CreateControls(Window &w) {
-    for (int i = Play; i < End; ++i) {
-        const auto id = static_cast<Action>(i);
+    auto create = [&w](Action id) {
         const auto r = Bounds(id);
         auto button = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW, w.Px(r.x),
                                       w.Px(r.y), w.Px(r.w), w.Px(r.h), w.hwnd,
-                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(i)), nullptr, nullptr);
+                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
         if (!button)
             throw std::runtime_error("Cannot create launcher controls");
         SetWindowSubclass(button, Hover, 1, 0);
-    }
+    };
+    // IsDialogMessage follows child creation order for Tab navigation.
+    for (const auto &item : ui::homeItems)
+        create(HomeCommand(item.action));
+    for (int i = Version; i < End; ++i)
+        create(static_cast<Action>(i));
     w.notes =
         CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP, 0,
                         0, 0, 0, w.hwnd, nullptr, nullptr, nullptr);
@@ -180,7 +187,6 @@ void CreateControls(Window &w) {
     SendMessageW(w.notes, WM_SETFONT, reinterpret_cast<WPARAM>(w.font), FALSE);
     w.report = FindCrash(ReportDirectory());
     w.view.report = Wide(ui::upload);
-    w.view.version = Wide(PlatformVersion(PAL4_LAUNCHER_VERSION));
     w.RefreshData();
     w.work = CheckAsync();
     w.flow.BeginCheck();
@@ -234,7 +240,7 @@ void ImportSaves(Window &w) {
         L"目标存档目录：\n" + save.wstring() +
         L"\n\n是否覆盖已有存档？\n是：先备份再覆盖。\n否：跳过已有存档（推荐）。\n取消：不导入。";
     const int answer =
-        MessageBoxW(w.hwnd, prompt.c_str(), L"导入存档", MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
+        MessageBoxW(w.hwnd, prompt.c_str(), Wide(ui::importSaves).c_str(), MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
     if (answer != IDYES && answer != IDNO)
         return;
     if (!w.flow.BeginImport(true))
@@ -251,6 +257,32 @@ void ImportSaves(Window &w) {
     w.silent = false;
     w.view.status = L"正在导入存档，请稍候…";
     w.Refresh();
+}
+
+void ManageData(Window &w) {
+    // One native popup for pointer and keyboard activation. The button's
+    // screen rectangle already includes DPI scaling and monitor placement.
+    struct Popup {
+        HMENU handle = CreatePopupMenu();
+        ~Popup() { if (handle) DestroyMenu(handle); }
+    } menu;
+    constexpr int browse = 1, saves = 2;
+    RECT box{};
+    if (!menu.handle || !GetWindowRect(w.Button(Data), &box))
+        throw std::runtime_error("无法打开数据与存档菜单");
+    for (const auto &entry : ui::dataChoices)
+        if (!AppendMenuW(menu.handle, MF_STRING, entry.saves ? saves : browse,
+                         Wide(entry.saves ? entry.title : ui::chooseData).c_str()))
+            throw std::runtime_error("无法添加数据与存档选项");
+    TPMPARAMS params{sizeof(TPMPARAMS), box};
+    const auto choice = TrackPopupMenuEx(menu.handle, TPM_RETURNCMD | TPM_NONOTIFY | TPM_CENTERALIGN,
+                                         box.left + (box.right-box.left)/2, box.bottom, w.hwnd, &params);
+    if (!IsWindow(w.hwnd) || w.view.page != Page::Home || w.Importing() || w.Downloading())
+        return;
+    if (choice == browse)
+        BrowseFolder(w);
+    else if (choice == saves)
+        ImportSaves(w);
 }
 
 void CopyGroup(HWND hwnd) {
@@ -297,11 +329,8 @@ void Command(Window &w, int id) {
         w.choice = LauncherChoice{w.directory, id == Settings};
         Close(w);
         break;
-    case Browse:
-        BrowseFolder(w);
-        break;
-    case Import:
-        ImportSaves(w);
+    case Data:
+        ManageData(w);
         break;
     case About:
         w.PageTo(Page::About);
@@ -339,7 +368,6 @@ void Command(Window &w, int id) {
             w.flow.BeginCheck();
         }
         w.silent = false;
-        w.view.version = L"正在检查更新…";
         w.Refresh();
         break;
     case Update:
@@ -432,7 +460,6 @@ void Tick(Window &w) {
             }
         }
     } else {
-        w.view.version = Wide(PlatformVersion(PAL4_LAUNCHER_VERSION));
         if (!failed)
             w.manifest = job->result.manifest;
         w.flow.FinishCheck({w.manifest.version, w.manifest.releaseNotes, w.manifest.size},

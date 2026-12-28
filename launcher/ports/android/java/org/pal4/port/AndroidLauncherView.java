@@ -36,7 +36,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.IntSupplier;
 import java.util.function.ToIntFunction;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -243,11 +242,11 @@ final class AndroidLauncherView extends LinearLayout {
         // windows may all be narrower than the Activity's display metrics.
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
         float scale = Math.max(1f, getResources().getConfiguration().fontScale);
-        int next = width < dp(350) * scale ? 2 : width < dp(560) * scale ? 1 : 0;
+        int next = homeArrangement(width / (getResources().getDisplayMetrics().density * scale));
         if (arrangement != next) {
             arrangement = next;
             boolean narrow = next != 0;
-            int gutter = dp(next == 2 ? 12 : narrow ? 18 : 26);
+            int gutter = dp(homeInset(next));
             content.setPadding(gutter, dp(14), gutter, dp(8));
             footer.setPadding(gutter, 0, gutter, dp(12));
             title.setTextSize(next == 2 ? 22 : 28);
@@ -554,40 +553,8 @@ final class AndroidLauncherView extends LinearLayout {
         settingsDialog = dialog;
         dialog.setOnDismissListener(ignored -> settingsDialog = null);
 
-        String hint = mask == 0 ? "设备不支持 2× 或 4× 抗锯齿。"
-            : mask == SceneSamples.UNKNOWN ? "首次启动时按设备支持情况调整。"
-            : "倍数越高，边缘越平滑，耗电也越多。";
-        int[] counts = {0, 2, 4};
-        int current = SceneSamples.selected(mask, samples);
-        IntSupplier msaa = dialog.choice(LauncherSettingsDialog.GRAPHICS, "场景抗锯齿（MSAA）", hint,
-            new String[]{"关闭", "2×", "4×"}, current == 4 ? 2 : current == 2 ? 1 : 0,
-            i -> SceneSamples.supported(mask, counts[i]));
-        IntSupplier limit = dialog.choice(LauncherSettingsDialog.GRAPHICS, "帧率上限", "实际帧率受屏幕与系统限制。",
-            new String[]{"不限制", "30 FPS", "60 FPS", "90 FPS", "120 FPS"}, RenderSettings.fpsIndex(fpsLimit), i -> true);
-        IntSupplier filter = dialog.choice(LauncherSettingsDialog.GRAPHICS, "各向异性过滤", "改善斜视角下的纹理清晰度，倍数按设备能力调整。",
-            new String[]{"关闭", "2×", "4×", "8×", "16×"}, RenderSettings.anisotropyIndex(anisotropy), i -> true);
-        IntSupplier distance = dialog.choice(LauncherSettingsDialog.GRAPHICS, "渲染距离", "距离越远，设备负载越高。",
-            new String[]{"1×", "2×", "3×", "4×", "5×", "6×", "7×", "8×"}, RenderSettings.distanceIndex(renderDistance), i -> true);
-
-        CompoundButton mobile = dialog.toggle(LauncherSettingsDialog.INPUT, "移动端 UI 优化",
-            "加粗游戏文字，扩大按钮和滑条的触摸范围。", mobileUi);
-        CompoundButton forcePad = dialog.toggle(LauncherSettingsDialog.INPUT, "强制开启虚拟按键",
-            "连接手柄后仍显示虚拟按键。", forceVirtualPad);
-        dialog.link(LauncherSettingsDialog.INPUT, "自定义虚拟按键", "分别编辑探索、战斗和菜单布局，独立保存。",
-            () -> VirtualPadEditor.show(getContext()));
-        java.util.function.Supplier<AndroidGameSettings.Tilt> tilt = dialog.tiltControls(combatTilt);
-
-        CompoundButton fps = dialog.toggle(LauncherSettingsDialog.DEBUG, "显示帧率（FPS）", "", showFps);
-        CompoundButton graph = dialog.toggle(LauncherSettingsDialog.DEBUG, "显示帧率曲线", "", showGraph);
-        CompoundButton debug = dialog.toggle(LauncherSettingsDialog.DEBUG, "启用调试功能",
-            "在悬浮菜单中提供调试工具。", debugMenu);
-        CompoundButton hidden = dialog.toggle(LauncherSettingsDialog.DEBUG, "隐藏调试菜单小箭头",
-            "隐藏游戏画面中的悬浮入口，不改变调试功能开关。", hideArrow);
-
-        dialog.onSave(() -> save.save(fps.isChecked(), graph.isChecked(), debug.isChecked(), hidden.isChecked(),
-            tilt.get(), mobile.isChecked(), forcePad.isChecked(), counts[msaa.getAsInt()],
-            RenderSettings.fpsAt(limit.getAsInt()), RenderSettings.anisotropyAt(filter.getAsInt()),
-            RenderSettings.distanceAt(distance.getAsInt())));
+        dialog.bind(showFps, showGraph, debugMenu, hideArrow, combatTilt, mobileUi, forceVirtualPad,
+            samples, mask, fpsLimit, anisotropy, renderDistance, save);
         dialog.show();
     }
 

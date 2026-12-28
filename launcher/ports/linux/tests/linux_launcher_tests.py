@@ -99,6 +99,19 @@ class LinuxLauncher(unittest.TestCase):
             self.assertEqual(desktop.make_report(-signal.SIGSEGV)["version"], "dev")
 
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
+    def test_home_rows_follow_template_order_and_gaps(self):
+        ui = desktop.ui
+        rows = (ui.HOME_ROWS[0], ("disclaimer",), ("resume",), ("status",), ("data",),
+                ("settings", "play"), ("crash",), ("exit", "about", "help"))
+        with patch.object(ui, "HOME_ROWS", rows), patch.object(ui, "HOME_GAPS", tuple(range(len(rows)))):
+            layout = list(desktop.home_rows())
+        self.assertEqual(layout[0][0], ("title", "version", "theme", "update"))
+        self.assertEqual([fields for fields, _, _ in layout[1:]], [rows[1], *rows[3:]])
+        self.assertEqual([gap for _, gap, _ in layout[1:]], [1, 3, 4, 5, 6, 7])
+        self.assertEqual(layout[2][2], ui.STATUS_BOX[3])
+        self.assertEqual(layout[-2][2], ui.CRASH_BOX[3])
+
+    @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_numbered_saves_do_not_replace_existing_slots(self):
         source = self.home / "old/save"
         source.mkdir(parents=True)
@@ -253,6 +266,87 @@ class LinuxLauncher(unittest.TestCase):
             self.assertIn(0, values)
             self.assertIn(255, values)
             self.assertTrue(any(0 < value < 255 for value in values))
+
+    @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
+    def test_home_fits_supported_window_sizes(self):
+        import tkinter as tk
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        monitor = Mock()
+        monitor.events = queue.Queue()
+        with patch.object(desktop, "SystemThemeMonitor", return_value=monitor):
+            app = desktop.Desktop(root)
+        app.upload_button.grid(row=0, column=0, sticky="w")
+
+        def check_visible(widget):
+            self.assertTrue(widget.winfo_ismapped(), str(widget))
+            x = widget.winfo_rootx() - root.winfo_rootx()
+            y = widget.winfo_rooty() - root.winfo_rooty()
+            self.assertGreaterEqual(min(x, y), 0, str(widget))
+            self.assertLessEqual(x + widget.winfo_width(), root.winfo_width(), str(widget))
+            self.assertLessEqual(y + widget.winfo_height(), root.winfo_height(), str(widget))
+            self.assertLessEqual(widget.winfo_x() + widget.winfo_width(), widget.master.winfo_width(), str(widget))
+            self.assertLessEqual(widget.winfo_y() + widget.winfo_height(), widget.master.winfo_height(), str(widget))
+            if isinstance(widget, (tk.Label, tk.Button)):
+                self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth(), widget.cget("text"))
+                self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight(), widget.cget("text"))
+            for child in widget.winfo_children():
+                check_visible(child)
+
+        for width, height in ((800, 600), (1280, 720)):
+            with self.subTest(width=width, height=height):
+                root.geometry(f"{width}x{height}")
+                root.update()
+                self.assertEqual((root.winfo_width(), root.winfo_height()), (width, height))
+                for widget in (*app.home_buttons.values(), app.version, app.status, app.details_button,
+                               *app.ui_buttons, app.upload_button):
+                    check_visible(widget)
+
+    @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
+    def test_home_actions_and_data_dialog_keyboard(self):
+        import tkinter as tk
+        ui = desktop.ui
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        monitor = Mock()
+        monitor.events = queue.Queue()
+        with patch.object(desktop, "SystemThemeMonitor", return_value=monitor):
+            app = desktop.Desktop(root)
+        root.update()
+        self.assertEqual(app.version.cget("text").splitlines(),
+                         list(ui.home_versions(desktop.CORE_VERSION, "Linux", desktop.PORT_VERSION)))
+        buttons = app.home_buttons
+        self.assertEqual(list(buttons), [item.action for item in ui.HOME_ITEMS])
+        data = buttons["data"]
+        self.assertGreater(data.winfo_width(), buttons["play"].winfo_width())
+        self.assertEqual(data.winfo_width(), app.status.winfo_width())
+        self.assertIs(buttons["play"].tk_focusNext(), buttons["settings"])
+        self.assertIs(buttons["settings"].tk_focusNext(), data)
+        with patch.object(app, "choose_data") as choose, patch.object(app, "choose_saves") as saves:
+            for key, index in (("<Return>", None), ("<space>", 0), ("<Return>", 1)):
+                data.focus_force()
+                root.update()
+                data.event_generate(key)
+                root.update()
+                dialog = root.grab_current()
+                self.assertIsInstance(dialog, tk.Toplevel)
+                choices = dialog.winfo_children()
+                self.assertEqual([b.cget("text") for b in choices], [name for _, name in ui.DATA_CHOICES])
+                self.assertIs(root.focus_get(), choices[0])
+                target = choices[index or 0]
+                if index == 1:
+                    choices[0].event_generate("<Tab>")
+                root.update()
+                self.assertIs(root.focus_get(), target)
+                target.event_generate("<Escape>" if index is None else "<Return>")
+                root.update()
+                self.assertIsNone(root.grab_current())
+                self.assertIs(root.focus_get(), data)
+                if index is None:
+                    choose.assert_not_called()
+                    saves.assert_not_called()
+            choose.assert_called_once_with()
+            saves.assert_called_once_with()
 
     @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
     def test_theme_persistence_live_system_and_open_dialog(self):

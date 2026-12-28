@@ -525,7 +525,7 @@ bool Enabled(Item item) {
 }
 - (void)syncVisibility {
     BOOL active = !_paused && !_shade;
-    _arrow.hidden = !active || _feedback || state.movie;
+    _arrow.hidden = !active || _feedback || state.movie || appleSettings.hideArrow;
     _menu.hidden = _arrow.hidden || !_arrow.expanded;
     if (_arrow.hidden) [_arrow cancelDrag];
     _arrow.accessibilityLabel = [NSString stringWithFormat:@"%@反馈、返回主界面、自动剧情推进、自动10倍速%@%@，可拖动",
