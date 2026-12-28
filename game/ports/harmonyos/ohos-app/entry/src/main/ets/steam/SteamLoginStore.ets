@@ -7,6 +7,7 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { huks } from '@kit.UniversalKeystoreKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0000;
@@ -17,9 +18,10 @@ const KEY_ACCOUNT: string = 'account';
 const KEY_TOKEN: string = 'refresh_token'; // 历史明文键，仅用于迁移清理
 const KEY_TOKEN_ENC: string = 'refresh_token_enc';
 const KEY_TOKEN_IV: string = 'refresh_token_iv';
+const KEY_TOKEN_TAG: string = 'refresh_token_tag';
 const KEY_TOKEN_VER: string = 'refresh_token_ver';
 const TOKEN_VERSION: string = 'huks-aes-gcm-v1';
-const IV_LEN: number = 12;
+const NONCE_LEN: number = 12;
 const GCM_TAG_LEN: number = 16;
 
 export interface SteamCredential {
@@ -35,6 +37,15 @@ export interface SteamCredential {
 interface SealedToken {
   cipher: string;
   iv: string;
+  tag: string;
+}
+
+// ArkTS 的 BusinessError 直接 String(e) 会变成 [object Object]，这里展开 code/message 便于定位。
+function describeError(e: Object): string {
+  const err = e as BusinessError;
+  const code = err.code !== undefined ? String(err.code) : 'none';
+  const message = err.message !== undefined ? err.message : String(e);
+  return `code=${code} message=${message}`;
 }
 
 function hexEncode(bytes: Uint8Array): string {
@@ -56,36 +67,35 @@ function hexDecode(text: string): Uint8Array {
   return out;
 }
 
-function randomIv(): Uint8Array {
-  return new Uint8Array(cryptoFramework.createRandom().generateRandomSync(IV_LEN).data);
+function randomNonce(): Uint8Array {
+  return new Uint8Array(cryptoFramework.createRandom().generateRandomSync(NONCE_LEN).data);
 }
 
+// 生成密钥只需要算法、长度与用途；GCM 的块模式/填充/NONCE 属于会话参数，写进密钥规格会导致 401。
 function keyParams(): huks.HuksParam[] {
   return [
     { tag: huks.HuksTag.HUKS_TAG_ALGORITHM, value: huks.HuksKeyAlg.HUKS_ALG_AES },
     { tag: huks.HuksTag.HUKS_TAG_KEY_SIZE, value: huks.HuksKeySize.HUKS_AES_KEY_SIZE_256 },
     { tag: huks.HuksTag.HUKS_TAG_PURPOSE,
-      value: huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT },
-    { tag: huks.HuksTag.HUKS_TAG_BLOCK_MODE, value: huks.HuksCipherMode.HUKS_MODE_GCM },
-    { tag: huks.HuksTag.HUKS_TAG_PADDING, value: huks.HuksKeyPadding.HUKS_PADDING_NONE },
-    { tag: huks.HuksTag.HUKS_TAG_DIGEST, value: huks.HuksKeyDigest.HUKS_DIGEST_NONE }
+      value: huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT }
   ];
 }
 
-function ivParams(iv: Uint8Array): huks.HuksParam[] {
-  return [{ tag: huks.HuksTag.HUKS_TAG_IV, value: iv }];
-}
-
-function concatParts(parts: Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (let i = 0; i < parts.length; i++) total += parts[i].length;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (let i = 0; i < parts.length; i++) {
-    out.set(parts[i], pos);
-    pos += parts[i].length;
+// HUKS AES/GCM 的 initSession 需要完整算法参数与 NONCE；解密还必须带 AE_TAG（密文末尾 16 字节）。
+function sessionParams(purpose: huks.HuksKeyPurpose, nonce: Uint8Array,
+  tag?: Uint8Array): huks.HuksParam[] {
+  const params: huks.HuksParam[] = [
+    { tag: huks.HuksTag.HUKS_TAG_ALGORITHM, value: huks.HuksKeyAlg.HUKS_ALG_AES },
+    { tag: huks.HuksTag.HUKS_TAG_KEY_SIZE, value: huks.HuksKeySize.HUKS_AES_KEY_SIZE_256 },
+    { tag: huks.HuksTag.HUKS_TAG_PURPOSE, value: purpose },
+    { tag: huks.HuksTag.HUKS_TAG_BLOCK_MODE, value: huks.HuksCipherMode.HUKS_MODE_GCM },
+    { tag: huks.HuksTag.HUKS_TAG_PADDING, value: huks.HuksKeyPadding.HUKS_PADDING_NONE },
+    { tag: huks.HuksTag.HUKS_TAG_NONCE, value: nonce }
+  ];
+  if (tag !== undefined) {
+    params.push({ tag: huks.HuksTag.HUKS_TAG_AE_TAG, value: tag });
   }
-  return out;
+  return params;
 }
 
 export class SteamLoginStore {
@@ -103,49 +113,71 @@ export class SteamLoginStore {
   }
 
   private async ensureKey(): Promise<void> {
+    const empty: huks.HuksOptions = { properties: [] };
+    if (await huks.isKeyItemExist(KEY_ALIAS, empty)) return;
+    await huks.generateKeyItem(KEY_ALIAS, { properties: keyParams() });
+  }
+
+  // 官方 AES/GCM 流程：initSession -> finishSession(handle, options)，inData 与会话参数在 options 中一并传入。
+  private async encryptToken(token: string): Promise<SealedToken> {
+    let stage = 'ensureKey';
     try {
-      await huks.generateKeyItem(KEY_ALIAS, { properties: keyParams() });
-    } catch (e) {
-      // 密钥已存在时忽略；其他错误交给上层按「仅会话」处理
-      const message = String(e);
-      if (!message.includes('exists') && !message.includes('EXIST')) {
-        throw new Error(message);
+      await this.ensureKey();
+      const nonce = randomNonce();
+      const plain = new Uint8Array(token.length);
+      for (let i = 0; i < token.length; i++) plain[i] = token.charCodeAt(i) & 0xff;
+      const options: huks.HuksOptions = {
+        properties: sessionParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT, nonce),
+        inData: plain
+      };
+      stage = 'initSession';
+      const handle = await huks.initSession(KEY_ALIAS, options);
+      stage = 'finishSession';
+      const finished: huks.HuksReturnResult = await huks.finishSession(handle.handle, options);
+      if (finished === null || finished === undefined || finished.outData === undefined ||
+        finished.outData === null || finished.outData.length <= GCM_TAG_LEN) {
+        throw new Error('HUKS 加密返回为空');
       }
+      const cipherBytes: Uint8Array = finished.outData;
+      // GCM 输出为「密文 + 16 字节认证标签」，拆分保存，解密时须把标签经 HUKS_TAG_AE_TAG 传回。
+      const tag = cipherBytes.subarray(cipherBytes.length - GCM_TAG_LEN);
+      const cipher = cipherBytes.subarray(0, cipherBytes.length - GCM_TAG_LEN);
+      const sealed: SealedToken = {
+        cipher: hexEncode(cipher), iv: hexEncode(nonce), tag: hexEncode(tag)
+      };
+      hilog.info(DOMAIN, TAG, 'huks encrypt ok len=%{public}d', cipherBytes.length);
+      return sealed;
+    } catch (e) {
+      const info = describeError(e);
+      hilog.warn(DOMAIN, TAG, 'huks encrypt failed at %{public}s: %{public}s', stage, info);
+      throw new Error(info);
     }
   }
 
-  private async encryptToken(token: string): Promise<SealedToken> {
-    await this.ensureKey();
-    const iv = randomIv();
-    const plain = new Uint8Array(token.length);
-    for (let i = 0; i < token.length; i++) plain[i] = token.charCodeAt(i) & 0xff;
-    const handle = await huks.initSession(KEY_ALIAS, { properties: ivParams(iv) });
-    const updated: huks.HuksReturnResult = await huks.updateSession(handle.handle,
-      { properties: [], inData: plain });
-    const finished: huks.HuksReturnResult = await huks.finishSession(handle.handle,
-      { properties: [] });
-    const parts: Uint8Array[] = [];
-    if (updated.outData !== undefined && updated.outData.length > 0) parts.push(updated.outData);
-    if (finished.outData !== undefined && finished.outData.length > 0) parts.push(finished.outData);
-    const cipherBytes = concatParts(parts);
-    if (cipherBytes.length <= GCM_TAG_LEN) throw new Error('HUKS 加密返回为空');
-    const sealed: SealedToken = { cipher: hexEncode(cipherBytes), iv: hexEncode(iv) };
-    return sealed;
-  }
-
-  private async decryptToken(cipherHex: string, ivHex: string): Promise<string> {
-    const handle = await huks.initSession(KEY_ALIAS, { properties: ivParams(hexDecode(ivHex)) });
-    const updated: huks.HuksReturnResult = await huks.updateSession(handle.handle,
-      { properties: [], inData: hexDecode(cipherHex) });
-    const finished: huks.HuksReturnResult = await huks.finishSession(handle.handle,
-      { properties: [] });
-    const parts: Uint8Array[] = [];
-    if (updated.outData !== undefined && updated.outData.length > 0) parts.push(updated.outData);
-    if (finished.outData !== undefined && finished.outData.length > 0) parts.push(finished.outData);
-    const plainBytes = concatParts(parts);
-    let text = '';
-    for (let i = 0; i < plainBytes.length; i++) text += String.fromCharCode(plainBytes[i]);
-    return text;
+  private async decryptToken(cipherHex: string, ivHex: string, tagHex: string): Promise<string> {
+    let stage = 'initSession';
+    try {
+      const options: huks.HuksOptions = {
+        properties: sessionParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT,
+          hexDecode(ivHex), hexDecode(tagHex)),
+        inData: hexDecode(cipherHex)
+      };
+      const handle = await huks.initSession(KEY_ALIAS, options);
+      stage = 'finishSession';
+      const finished: huks.HuksReturnResult = await huks.finishSession(handle.handle, options);
+      if (finished === null || finished === undefined || finished.outData === undefined ||
+        finished.outData === null) {
+        throw new Error('HUKS 解密返回为空');
+      }
+      const plainBytes: Uint8Array = finished.outData;
+      let text = '';
+      for (let i = 0; i < plainBytes.length; i++) text += String.fromCharCode(plainBytes[i]);
+      return text;
+    } catch (e) {
+      const info = describeError(e);
+      hilog.warn(DOMAIN, TAG, 'huks decrypt failed at %{public}s: %{public}s', stage, info);
+      throw new Error(info);
+    }
   }
 
   async load(): Promise<SteamCredential | null> {
@@ -155,6 +187,7 @@ export class SteamLoginStore {
       const version = store.getSync(KEY_TOKEN_VER, '') as string;
       const cipher = store.getSync(KEY_TOKEN_ENC, '') as string;
       const iv = store.getSync(KEY_TOKEN_IV, '') as string;
+      const tag = store.getSync(KEY_TOKEN_TAG, '') as string;
       // 迁移并清除早期明文 Preferences 里的令牌
       const legacy = store.getSync(KEY_TOKEN, '') as string;
       if (legacy.length > 0) {
@@ -167,20 +200,23 @@ export class SteamLoginStore {
           hilog.warn(DOMAIN, TAG, 'migrate legacy token failed: %{public}s', String(e));
         }
       }
-      if (version === TOKEN_VERSION && cipher.length > 0 && iv.length > 0) {
+      if (version === TOKEN_VERSION && cipher.length > 0 && iv.length > 0 && tag.length > 0) {
         try {
-          const token = await this.decryptToken(cipher, iv);
+          const token = await this.decryptToken(cipher, iv, tag);
           if (token.length > 0) {
             this.sessionToken = token;
             this.sessionAccount = account;
             const cred: SteamCredential = { account: account, token: token };
+            hilog.info(DOMAIN, TAG, 'refresh token restored account=%{public}s len=%{public}d',
+              account, token.length);
             return cred;
           }
         } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'decrypt login failed: %{public}s', String(e));
+          hilog.warn(DOMAIN, TAG, 'decrypt login failed: %{public}s', describeError(e));
           // 密文损坏或密钥被重置：不回落为明文，清理后仅保留当前会话
           store.deleteSync(KEY_TOKEN_ENC);
           store.deleteSync(KEY_TOKEN_IV);
+          store.deleteSync(KEY_TOKEN_TAG);
           store.deleteSync(KEY_TOKEN_VER);
           await store.flush();
         }
@@ -204,11 +240,12 @@ export class SteamLoginStore {
       store.putSync(KEY_ACCOUNT, credential.account);
       store.putSync(KEY_TOKEN_ENC, sealed.cipher);
       store.putSync(KEY_TOKEN_IV, sealed.iv);
+      store.putSync(KEY_TOKEN_TAG, sealed.tag);
       store.putSync(KEY_TOKEN_VER, TOKEN_VERSION);
       store.deleteSync(KEY_TOKEN);
       await store.flush();
       // 回读校验：解密结果与待存令牌一致才认可持久化成功
-      const check = await this.decryptToken(sealed.cipher, sealed.iv);
+      const check = await this.decryptToken(sealed.cipher, sealed.iv, sealed.tag);
       if (check !== credential.token) {
         throw new Error('Steam 凭据回读校验失败');
       }
@@ -216,11 +253,12 @@ export class SteamLoginStore {
         credential.account, credential.token.length);
     } catch (e) {
       // 安全存储不可用：不写明文，仅维持当前会话，登录流程可继续
-      hilog.warn(DOMAIN, TAG, 'secure login store unavailable, session only: %{public}s', String(e));
+      hilog.warn(DOMAIN, TAG, 'secure login store unavailable, session only: %{public}s', describeError(e));
       try {
         const store = await this.store();
         store.deleteSync(KEY_TOKEN_ENC);
         store.deleteSync(KEY_TOKEN_IV);
+        store.deleteSync(KEY_TOKEN_TAG);
         store.deleteSync(KEY_TOKEN_VER);
         store.deleteSync(KEY_TOKEN);
         await store.flush();
@@ -239,10 +277,11 @@ export class SteamLoginStore {
       store.deleteSync(KEY_TOKEN);
       store.deleteSync(KEY_TOKEN_ENC);
       store.deleteSync(KEY_TOKEN_IV);
+      store.deleteSync(KEY_TOKEN_TAG);
       store.deleteSync(KEY_TOKEN_VER);
       await store.flush();
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'remove login failed: %{public}s', String(e));
+      hilog.warn(DOMAIN, TAG, 'remove login failed: %{public}s', describeError(e));
     }
     try {
       await huks.deleteKeyItem(KEY_ALIAS, { properties: [] });

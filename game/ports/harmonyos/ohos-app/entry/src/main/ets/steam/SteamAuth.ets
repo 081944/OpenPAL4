@@ -274,7 +274,14 @@ export class SteamAuth {
       const poll = new PbWriter();
       poll.varint(1, clientId);
       poll.bytes(2, requestId);
-      const resp = await this.cm.callService('Authentication.PollAuthSessionStatus#1', poll, false, 45000);
+      const resp = await this.cm.callService('Authentication.PollAuthSessionStatus#1', poll, false, 45000)
+        .catch((e: Object) => {
+          // EResult=27(Expired)：二维码会话已过期，直接给出可操作提示，不再暴露原始错误码。
+          if (String(e).includes('EResult=27')) {
+            throw new Error('二维码登录已过期，请重新点击扫码登录并尽快确认。');
+          }
+          throw new Error(String(e));
+        });
       const refresh = resp.str(3);
       pollCount++;
       hilog.info(DOMAIN, TAG, 'auth poll result #%{public}d refresh=%{public}d newUrl=%{public}d',

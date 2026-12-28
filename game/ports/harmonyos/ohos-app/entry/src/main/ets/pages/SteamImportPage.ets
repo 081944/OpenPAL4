@@ -48,6 +48,7 @@ struct SteamImportPage {
   private store: SteamLoginStore | null = null;
   private guardResolve: ((code: string) => void) | null = null;
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D();
+  private qrReady: boolean = false;
 
   async aboutToAppear(): Promise<void> {
     const params = router.getParams() as Record<string, Object> | undefined;
@@ -133,9 +134,15 @@ struct SteamImportPage {
         this.percent = -1;
       },
       (url: string) => {
+        const refreshed: boolean = this.qrUrl.length > 0 && this.qrUrl !== url;
         this.qrUrl = url;
         this.screen = 'qr';
-        this.message = '请用 Steam 手机令牌扫码，核对设备 OpenPAL4 HarmonyOS 后确认。';
+        this.message = refreshed
+          ? '二维码已刷新，请重新扫码并在 Steam 手机上确认登录。'
+          : '请用 Steam 手机令牌扫码，核对设备 OpenPAL4 HarmonyOS 后确认。';
+        // [PAL4_OHOS 修复] Canvas.onReady 只触发一次；Steam 下发 new_challenge_url 时
+        // 必须立即重绘，否则用户仍在扫已失效的旧码，最终轮询 EResult=27 过期。
+        if (refreshed && this.qrReady) this.drawQr();
       },
       (email: boolean, retry: boolean): Promise<string> => {
         this.guardEmail = email;
@@ -409,7 +416,10 @@ struct SteamImportPage {
             .height(208)
             .backgroundColor('#FFFFFF')
             .borderRadius(8)
-            .onReady(() => { this.drawQr(); })
+            .onReady(() => {
+              this.qrReady = true;
+              this.drawQr();
+            })
           Text(this.message)
             .fontSize(13)
             .fontColor(MUTED)
