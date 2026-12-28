@@ -426,6 +426,19 @@ class LinuxLauncher(unittest.TestCase):
             self.assertIn(255, values)
             self.assertTrue(any(0 < value < 255 for value in values))
 
+    @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
+    def test_home_rows_respect_native_minima_and_available_height(self):
+        template = [(29, 64), (1, 36), (27, 112), (20, 112), (20, 70), (12, 80), (28, 76)]
+        native = [64, 24, 94, 94, 100, 36, 52]
+        for height in (600, 620, 640, 720, 900):
+            fitted = desktop.fit_home_rows(height, native, template)
+            self.assertEqual(len(fitted), len(native))
+            self.assertLessEqual(sum(row for _, row in fitted), height)
+            for minimum, (gap, row) in zip(native, fitted):
+                self.assertGreaterEqual(row - gap, minimum)
+                self.assertGreaterEqual(gap, 0)
+        self.assertEqual(desktop.fit_home_rows(100, [120], [(20, 50)]), [(0, 120)])
+
     @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
     def test_home_fits_supported_window_sizes(self):
         import tkinter as tk
@@ -452,7 +465,7 @@ class LinuxLauncher(unittest.TestCase):
             for child in widget.winfo_children():
                 check_visible(child)
 
-        for width, height in ((800, 600), (1280, 720)):
+        for width, height in ((800, 600), (800, 620), (1024, 600), (1024, 768), (1280, 720)):
             with self.subTest(width=width, height=height):
                 root.geometry(f"{width}x{height}")
                 root.update()

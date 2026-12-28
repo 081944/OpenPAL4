@@ -65,6 +65,29 @@ def home_rows():
             yield fields, gap + (top if "title" in fields else 0), heights[fields[0]]
 
 
+def fit_home_rows(window_height, requested, template):
+    """Keep native control heights, sharing remaining space between row padding and gaps."""
+    scale = min(1, window_height / ui.HEIGHT)
+    gaps = [round(gap * scale) for gap, _ in template]
+    extras = [max(0, round(height * scale) - minimum)
+              for minimum, (_, height) in zip(requested, template)]
+    available = max(0, window_height - sum(requested))
+    weights = [value for pair in zip(gaps, extras) for value in pair]
+    total = sum(weights)
+    if total > available:
+        # Cumulative rounding preserves the exact budget without biasing one row.
+        used = previous = 0
+        fitted = []
+        for value in weights:
+            used += value
+            current = used * available // total
+            fitted.append(current - previous)
+            previous = current
+        gaps, extras = fitted[::2], fitted[1::2]
+    return [(gap, minimum + gap + extra)
+            for minimum, gap, extra in zip(requested, gaps, extras)]
+
+
 def about_text():
     return (f"核心 {CORE_VERSION}  ·  {port_label()}\n"
             f"构建日期：{BUILD_DAY}  提交：{BUILD_REV}\n\n" + ui.ABOUT)
@@ -400,19 +423,37 @@ class Desktop:
                 rows[name] = row, column, len(fields)
         root.rowconfigure(len(layout), weight=1)
 
-        def resize(event=None):
-            if event and event.widget is not root:
-                return
-            # Preserve the template dimensions at design size. On smaller
-            # screens the widgets' native font metrics take precedence.
-            scale = min(1, event.height / ui.HEIGHT) if event else 1
-            margin = round(ui.MARGIN * min(1, event.width / ui.WIDTH)) if event else ui.MARGIN
-            for number, (row, gap, height) in enumerate(layout):
-                row.grid_configure(padx=margin, pady=(round(gap * scale), 0))
-                root.rowconfigure(number, minsize=round((height+gap) * scale))
+        pending_layout = None
+        last_layout = None
 
-        resize()
+        def resize(event=None):
+            nonlocal pending_layout
+            if pending_layout is not None:
+                return
+
+            def apply():
+                nonlocal pending_layout, last_layout
+                pending_layout = None
+                width, height = root.winfo_width(), root.winfo_height()
+                if width <= 1 or height <= 1:
+                    return
+                margin = round(ui.MARGIN * min(1, width / ui.WIDTH))
+                requested = [row.winfo_reqheight() for row, _, _ in layout]
+                fitted = fit_home_rows(height, requested, [(gap, h) for _, gap, h in layout])
+                current = (margin, tuple(fitted))
+                if current == last_layout:
+                    return
+                last_layout = current
+                for number, ((row, _, _), (gap, minimum)) in enumerate(zip(layout, fitted)):
+                    row.grid_configure(padx=margin, pady=(gap, 0))
+                    root.rowconfigure(number, minsize=minimum)
+
+            pending_layout = root.after_idle(apply)
+
         root.bind("<Configure>", resize, add="+")
+        for row, _, _ in layout:
+            row.bind("<Configure>", resize, add="+")
+        resize()
         top = rows["title"][0]
         self.style(tk.Label(top, text=ui.TITLE, font=("sans", 22, "bold")), bg="BACKGROUND", fg="TEXT").pack(side="left", expand=True, anchor="w")
         self.version = self.style(tk.Label(top, text="\n".join(ui.home_versions(CORE_VERSION, "Linux", PORT_VERSION)),
