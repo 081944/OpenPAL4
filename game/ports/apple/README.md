@@ -58,12 +58,8 @@ macOS 和 iOS 使用[统一启动器](../../../launcher/README.md)和存档导�
 
 推送到 `main` 时，[iOS VK](../../../.github/workflows/vk-ios.yml) 自动构建设备 IPA，[macOS VK](../../../.github/workflows/vk-macos.yml) 自动构建 Apple Silicon 和 Intel 两份 ZIP。单端改动只构建对应端，共享运行时或 Apple 公共代码改动构建两端。各端可单独重跑，也可以手动运行 Apple builds 一次构建三个目标。产物和各自的更新清单保留 7 天，不会自动发布或修改 `updates`。
 
-主仓 iOS VK / macOS VK 自动接入 betesla/OpenPAL4 更新渠道。源码本地构建、其他仓库及手动 Apple builds 默认关闭，手动检查时会提示尚未配置。
-发布时在 CMake 配置阶段传入 `-DPAL4_APPLE_UPDATE_REPO=owner/repo`，或手动运行 Apple builds 时填写 `update_repo`。
-如果复用已配置的构建目录，传入空值 `-DPAL4_APPLE_UPDATE_REPO=` 可关闭更新。
-
-配置后启动器自动或手动读取 `https://gitee.com/owner/repo/raw/updates/<channel>.json`。
-所有渠道共用一个 `updates` 分支，iOS、Apple Silicon 和 Intel 各读分支根目录下的一个文件。
+主仓 iOS VK / macOS VK 默认开启更新。源码构建用 `-DPAL4_APPLE_UPDATES=ON` 开启，用 OFF 关闭。
+清单和附件优先使用 CNB，失败回退 GitHub。所有渠道共用一个 `updates` 分支，iOS、Apple Silicon 和 Intel 各读分支根目录下的一个文件。
 未发布的渠道不放占位清单；HTTP 404 表示该渠道暂无更新。表中的版本、构建号和文件名仅作示例。
 
 | 构建目标 | 清单文件 | Release 标签示例 | 同一轮构建的附件 |
@@ -76,14 +72,14 @@ macOS 和 iOS 使用[统一启动器](../../../launcher/README.md)和存档导�
 
 1. 修改表中对应端的版本并递增构建号。macOS 的两份清单共用同一组版本和构建号，但标签及安装包按架构区分。仅当本渠道的 `versionCode` 高于已安装的 `CFBundleVersion` 时才提示更新；核心版本变更不会单独触发升级。
 2. [Apple builds](../../../.github/workflows/apple.yml) 将成品 Info.plist 与本次构建的版本文件核对，计算成品大小和 SHA-256。清单包含 `tag`、`versionCode`、`versionName`、`portVersion`、`coreVersion`、`releaseNotes`、`file`、`size`、`sha256`。其中 `versionName` 始终等于 `portVersion`。旧清单可省略 `coreVersion` 和 `portVersion`，此时使用 `versionName` 显示端版本，不猜测核心版本。手动运行可填写 `release_notes`，留空时使用安装提示。更新说明限 1200 个 UTF-16 代码单元，整份 UTF-8 清单限 4096 字节。
-3. 打包脚本在安装包旁生成 `updates/<channel>.json`。Actions 按原文件名上传安装包和 `<channel>.json`，主仓 iOS 额外生成 altstore.json 供正式发布后订阅；构建本身不写入更新分支。项目正式发布时在 GitHub 和 Gitee 创建清单 `tag` 对应的 Release，上传同一轮构建的原始 IPA 或 ZIP，保持 `file` 中的文件名。
+3. 打包脚本在安装包旁生成 `updates/<channel>.json`。Actions 按原文件名上传安装包和 `<channel>.json`，主仓 iOS 额外生成 altstore.json 供正式发布后订阅；构建本身不写入更新分支。项目正式发布时在 CNB 和 GitHub 创建清单 `tag` 对应的 Release，上传同一轮构建的原始 IPA 或 ZIP，保持 `file` 中的文件名。
 4. 用匿名下载核对附件大小和 SHA-256 后，再用 `python3 tools/ci/promote_update.py CHANNEL JSON_PATH` 发布真实清单。例如：`python3 tools/ci/promote_update.py ios output/ios/updates/ios.json`。不要为端或架构另建分支。
-5. 用已配置相同仓库且支持统一清单路径的旧构建检查、下载和验证。仅允许同仓库 Release 及其 Gitee 附件和 CDN 跳转，包最大 512 MiB。iOS 下载并校验后可选择已配置的 SideStore 或 AltStore Classic，交接时工具将自行从同一发布链接下载并重签。没有工具或打开失败时分享 IPA 自行签名，不能静默替换自身。保持原签名团队及 Bundle ID，更新前备份存档。Mac 验证 ZIP、架构、版本及应用签名，交换应用后重启；无法原地安装时保留 ZIP 供手动安装。仍使用旧路径的客户端需要先手动安装支持新路径的版本。
+5. 用已配置相同仓库且支持统一清单路径的旧构建检查、下载和验证。仅允许官方 CNB、GitHub Release 及对应附件 CDN 跳转，包最大 512 MiB。iOS 下载并校验后可选择已配置的 SideStore 或 AltStore Classic，交接时工具将自行从同一发布链接下载并重签。没有工具或打开失败时分享 IPA 自行签名，不能静默替换自身。保持原签名团队及 Bundle ID，更新前备份存档。Mac 验证 ZIP、架构、版本及应用签名，交换应用后重启；无法原地安装时保留 ZIP 供手动安装。仍使用旧路径的客户端需要先手动安装支持新路径的版本。
 
 本地调用 `game/ports/ios/package.sh` 或 `game/ports/macos/package.sh` 时，可通过环境变量 `RELEASE_NOTES` 指定更新说明。若需在发布前根据现有成品重新生成清单，运行：
 
 ```sh
-python3 launcher/ports/apple/make_update.py ios output/ios/OpenPAL4-0.1.27-28-iOS-arm64-unsigned.ipa --alt-source output/ios/altstore.json --gitee-repo betesla/OpenPAL4
+python3 launcher/ports/apple/make_update.py ios output/ios/OpenPAL4-0.1.27-28-iOS-arm64-unsigned.ipa --alt-source output/ios/altstore.json
 python3 launcher/ports/apple/make_update.py macos-arm64 output/macos/OpenPAL4-macOS-AppleSilicon.zip
 python3 launcher/ports/apple/make_update.py macos-x86_64 output/macos/OpenPAL4-macOS-Intel.zip
 ```

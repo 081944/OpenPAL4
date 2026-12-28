@@ -26,7 +26,6 @@ import linux_update
 from pal4_data_package import CPKS, DIRS, UI_REQUIRED, SAVE_HEADER, verify
 
 ENDPOINT = "https://pal4.pal4funs.top/openpal4/launcher/vk/crash-report"
-HD_UI_RELEASE = "https://github.com/betesla/OpenPAL4/releases/tag/hd-ui-v1.0.0"
 
 
 def source_version(port):
@@ -804,7 +803,7 @@ class Desktop:
             self.ui_job(lambda: hd_ui.install(selected, self.data_home / "ui"))
 
     def download_ui(self):
-        self.ui_job(lambda: hd_ui.download_and_install(self.data_home / "ui"))
+        self.ui_job(lambda: hd_ui.download_and_install(self.data_home / "ui", self.update_stopped.is_set))
 
     def play(self, *, settings=False):
         if self.process and self.process.poll() is None:
@@ -890,7 +889,7 @@ class Desktop:
         area.pack(fill="both", expand=True)
         area.insert("1.0", about_text())
         area.configure(state="disabled")
-        for label, url in (("GitHub", ui.GITHUB), ("Gitee", ui.GITEE)):
+        for label, url in (("GitHub", ui.GITHUB), ("CNB", ui.CNB)):
             self.style(tk.Button(dialog, text=label, command=lambda target=url: webbrowser.open(target)), bg="PRIMARY", fg="ON_PRIMARY", activebackground="HOVER", activeforeground="ON_HOVER").pack(side="left", padx=(0, 8), pady=(12, 0))
         def copy_qq():
             dialog.clipboard_clear()

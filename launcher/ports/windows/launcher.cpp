@@ -339,8 +339,8 @@ void Command(Window &w, int id) {
         w.PageTo(Page::Help);
         break;
     case Github:
-    case Gitee:
-        ShellExecuteW(w.hwnd, L"open", Wide(id == Github ? ui::github : ui::gitee).c_str(), nullptr, nullptr,
+    case Cnb:
+        ShellExecuteW(w.hwnd, L"open", Wide(id == Github ? ui::github : ui::cnb).c_str(), nullptr, nullptr,
                       SW_SHOWNORMAL);
         break;
     case QQ:

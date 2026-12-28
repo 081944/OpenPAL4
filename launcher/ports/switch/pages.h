@@ -1,7 +1,7 @@
 #pragma once
 #include "launcher/core/flow/launcher_flow.h"
 #include "screen.h"
-#include "gitee_qr.h"
+#include "cnb_qr.h"
 #include <string>
 
 namespace pal4::switch_game {
@@ -117,9 +117,9 @@ inline bool InfoPage(Screen &s, Page page, const launcher::Update &update, int s
         s.rect(x, y, side, side, 0xffffff);
         for (int row = 0; row < 29; ++row)
             for (int col = 0; col < 29; ++col)
-                if ((giteeQr[row] >> col) & 1u)
+                if ((cnbQr[row] >> col) & 1u)
                     s.rect(x + (margin + col) * scale, y + (margin + row) * scale, scale, scale, 0);
-        s.text(x + 30, y + side + 18, "Gitee 项目主页", 22, s.colors.accent);
+        s.text(x + 30, y + side + 18, "CNB 项目主页", 22, s.colors.accent);
     }
     const bool more = s.text(72, 207, copy, 22, s.colors.text, about ? 864 : 1136, 12, scroll);
     if (help && !scroll) s.text(72, 504, "Switch：将数据包复制到 SD 卡根目录，重新进入导入页面即可选择。", 21, s.colors.accent);

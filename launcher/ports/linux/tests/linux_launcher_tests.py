@@ -201,6 +201,34 @@ class LinuxLauncher(unittest.TestCase):
         (ui / next(iter(package.UI_REQUIRED))).unlink()
         self.assertIsNone(desktop.ui_path(root))
 
+    def test_ui_release_sources_integrity_and_cancellation(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            for name in package.UI_REQUIRED:
+                z.writestr(name, b"ok")
+        payload = buffer.getvalue()
+        pin = {"version": "1.2.3", "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        urls = tuple(updates.assets("hd-ui-v1.2.3", "OpenPAL4-HD-UI-1.2.3.zip"))
+        with patch.object(hd_ui, "pin", return_value=pin):
+            for i, bad in enumerate((OSError(), io.BytesIO(b"x" * len(payload)), io.BytesIO(payload[:-1]))):
+                with patch.object(updates, "fetch", side_effect=[bad, io.BytesIO(payload)]) as get:
+                    target = hd_ui.download_and_install(self.home / str(i))
+                    self.assertEqual(tuple(call.args[0] for call in get.call_args_list), urls)
+                    self.assertTrue(all((target / name).is_file() for name in package.UI_REQUIRED))
+            with patch.object(updates, "fetch", return_value=io.BytesIO(payload)) as get:
+                hd_ui.download_and_install(self.home / "primary")
+                get.assert_called_once_with(urls[0])
+            with patch.object(updates, "fetch", side_effect=OSError()) as get:
+                with self.assertRaises(InterruptedError):
+                    hd_ui.download_and_install(self.home / "cancel", lambda: get.called)
+                get.assert_called_once_with(urls[0])
+                self.assertFalse((self.home / "cancel").exists())
+            with patch.object(updates, "fetch", side_effect=lambda url: io.BytesIO(b"x")) as get:
+                with self.assertRaises(RuntimeError):
+                    hd_ui.download_and_install(self.home / "failed")
+                self.assertEqual(get.call_count, 2)
+                self.assertFalse((self.home / "failed").exists())
+
     def test_ui_zip_install_and_reject_bad_or_unsafe(self):
         archive = self.home / "ui.zip"
         dest = self.home / "ui"

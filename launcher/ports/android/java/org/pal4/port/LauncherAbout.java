@@ -61,7 +61,7 @@ final class LauncherAbout extends LauncherSheet {
         repos.addView(link("GitHub", GITHUB));
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         gap.setMarginStart(dp(8));
-        repos.addView(link("Gitee", GITEE), gap);
+        repos.addView(link("CNB", CNB), gap);
         actions.addView(repos, 0, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         back.setText(CREDITS_LABEL);
         back.setOnClickListener(v -> {

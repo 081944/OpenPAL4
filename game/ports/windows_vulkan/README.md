@@ -23,7 +23,7 @@ value means the Windows default light appearance; unreadable or invalid values
 fall back to dark.
 It checks for `PALActor.cpk` and `script.cpk` and lists missing files alongside
 the selected path. The About view shows the build date and short Git revision,
-links to GitHub and Gitee and copies the support group number; Help explains
+links to GitHub and CNB and copies the support group number; Help explains
 Windows-specific setup.
 
 Press F10 or use the side arrow in game for FPS, frame history, auto-advance,
@@ -48,20 +48,15 @@ The homepage, crash reports and update checks use the Windows port version from
 from `launcher/versions/core.txt`. Existing build directories can clear the
 previous cached default with `-U PAL4_LAUNCHER_VERSION` on reconfiguration.
 
-The optional Windows update channel is configured at build time with
-`PAL4_WINDOWS_UPDATE_REPOSITORY` (Gitee `owner/repository`) and
-`PAL4_LAUNCHER_VERSION` (three-component release version). Startup checks
-`https://gitee.com/owner/repository/raw/updates/windows.json` silently.
-The shared `updates` branch has one JSON file per channel; HTTP 404 means
-no Windows release has been published and clears any stale update indicator.
-A verified Release attachment is required before promoting the real manifest
-with `python3 tools/ci/promote_update.py windows JSON_PATH`.
+The Windows updater uses `PAL4_LAUNCHER_VERSION` to compare the installed port version with
+[the CNB manifest](https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/updates/windows.json).
+Both manifest and package requests fall back to GitHub. See [publishing](../../../docs/release/CNB_RELEASE.md).
 An available update is indicated on the launcher by an icon next to the version. Click the version to recheck, or
 click the icon for notes. Explicit confirmation in the details view starts
 a streaming download with progress. The staged file is read back and checked
 against its declared size and SHA-256 before it is made available in the user's
 temporary directory. The installer waits for the current launcher to exit, replaces only the packaged files,
-rolls back failed file replacements and restarts the launcher. HTTPS redirects are limited to the Gitee raw and
+rolls back failed file replacements and restarts the launcher. HTTPS redirects are limited to the matching CNB or GitHub
 release-attachment endpoints; untrusted destinations are rejected.
 The [shared Vulkan backend](../../render/vulkan/) contains the SDL Vulkan
 integration, librw submission bridge, portable scene adapter and RmlUi host.

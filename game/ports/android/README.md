@@ -73,7 +73,8 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
   一起流式交给已有 JNI 导入器，不在手机额外生成整份 `.pal4data`。没有云档时仍可安装资源。
 - 0.1.33 起，高清 UI 独立于 APK 发版。选择 Steam 游戏数据后，逐文件检查所选存储位置
   `mods/openpal4/gamedatas/ui/` 中的大小和 SHA-256，全部一致时不请求资源服务器。
-  缺失或不一致时优先取 Gitee，失败再取 GitHub；支持断点续传，离线导入和仅存档不触发。
+  缺失或不一致时先取 CNB，传输或校验失败再取 GitHub。支持跨源断点续传，取消后不重试。
+  此资源由 Steam 数据导入单独触发，不依赖 APK 在线更新开关；离线导入和仅存档不触发。
   校验 ZIP 后再安装；已修改的受管文件备份到 PAL4 目录旁的 `OpenPAL4-UI-backup-*`，
   导入失败会尝试还原。不会清空用户额外添加的文件。
 - 进度按下载、校验、写入、安装和清理分段显示。字节读完不代表安装成功；
@@ -102,7 +103,8 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
 `python tools/portable/stage_android_steam.py PREPARED OUT/index --release-dir OUT/release`。
 `launcher/versions/hd-ui.json` 固定版本、归档大小和 SHA-256 及索引 SHA-256。资源变化时
 递增该版本，核对生成器报告的摘要后更新固定值并重跑。将 `OpenPAL4-HD-UI-<版本>.zip`
-上传至两个仓库的 `hd-ui-v<版本>` Release，匿名回读核验后再发布依赖它的 APK。
+上传至 CNB 的 `OpenPAL4/OpenPAL4` 和 GitHub 的 `betesla/OpenPAL4` 的 `hd-ui-v<版本>` Release，
+匿名回读核验后再发布依赖它的 APK。
 不要随旧 APK 一起删除资源包。可设置 `PAL4_TEST_PREVIOUS_ANDROID_APK` 指向内置相同 UI 的
 0.1.32 APK，`PAL4_TEST_HD_INDEX` 指向新生成的 ui.tsv，实测升级不下载。
 发布后可用 `PAL4_TEST_HD_RELEASE` 指向本地发行 ZIP，启用实际下载、摘要与缓存复用测试。

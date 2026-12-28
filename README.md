@@ -1,5 +1,7 @@
 # OpenPAL4 · 仙剑奇侠传四程序重建
 
+[CNB 主仓库](https://cnb.cool/OpenPAL4/OpenPAL4) · [下载发行版](https://cnb.cool/OpenPAL4/OpenPAL4/-/releases) · [GitHub 备用下载](https://github.com/betesla/OpenPAL4/releases) · [更新发布说明](docs/release/CNB_RELEASE.md)
+
 [![Android VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-android.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-android.yml?query=branch%3Amain)
 [![Windows VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-windows.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-windows.yml?query=branch%3Amain)
 [![Linux VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-linux.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-linux.yml?query=branch%3Amain)

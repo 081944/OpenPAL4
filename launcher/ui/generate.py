@@ -39,7 +39,7 @@ def about_text(spec, contributors):
     )
     return (f'{spec["title"]} · OpenPAL4\n非官方开源项目 · GPL-3.0-or-later\n'
             '程序免费，不含原版游戏资源，请勿购买倒卖版本。\n'
-            f'GitHub  {spec["github"]}\nGitee  {spec["gitee"]}\n'
+            f'GitHub  {spec["github"]}\nCNB  {spec["cnb"]}\n'
             f'支持 QQ 群：{spec["qq"]}\n{spec["portInvite"]}\n\n'
             f'主要贡献者\n{people}\n\n特别鸣谢\n{spec["thanks"]}\n'
             f'{spec["licenseNote"]}\n完整清单见项目仓库 docs/THIRD_PARTY_NOTICES.md。')

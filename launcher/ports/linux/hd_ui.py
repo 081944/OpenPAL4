@@ -6,8 +6,8 @@ from pathlib import Path, PurePosixPath
 import shutil
 import stat
 import tempfile
-import urllib.request
 import zipfile
+import linux_update
 
 PIN_FILE = Path(__file__).with_name('hd-ui.json')
 if not PIN_FILE.is_file():
@@ -18,8 +18,10 @@ MAX_UNPACKED = 512 * 1024 * 1024
 def pin():
     value = json.loads(PIN_FILE.read_text(encoding='utf-8'))
     version = value['version']
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        raise ValueError('高清界面版本无效')
+    if (not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or
+            type(value['size']) is not int or not 0 < value['size'] <= MAX_UNPACKED or
+            not re.fullmatch(r'[0-9a-f]{64}', value['sha256'])):
+        raise ValueError('高清界面版本或校验信息无效')
     return value
 
 
@@ -38,13 +40,13 @@ def install(source, destination_root, expected=None):
                 raise ValueError('高清界面 ZIP 大小不匹配')
             digest.update(chunk)
             verified.write(chunk)
+        if size != expected['size'] or digest.hexdigest() != expected['sha256']:
+            raise ValueError('高清界面 ZIP 校验失败，请使用官方对应版本')
         verified.seek(0)
-        return _install_verified(verified, destination_root, expected, size, digest.hexdigest())
+        return _install_verified(verified, destination_root, expected)
 
 
-def _install_verified(source, destination_root, expected, size, sha256):
-    if size != expected['size'] or sha256 != expected['sha256']:
-        raise ValueError('高清界面 ZIP 校验失败，请使用官方对应版本')
+def _install_verified(source, destination_root, expected):
     destination_root.mkdir(parents=True, exist_ok=True)
     target = destination_root / ('hd-ui-' + expected['version'])
     if target.exists() or target.is_symlink():
@@ -91,18 +93,13 @@ def _install_verified(source, destination_root, expected, size, sha256):
     return target
 
 
-def download_and_install(destination_root):
+def download_and_install(destination_root, cancelled=None):
     expected = pin()
     version = expected['version']
-    url = f'https://github.com/betesla/OpenPAL4/releases/download/hd-ui-v{version}/OpenPAL4-HD-UI-{version}.zip'
-    with tempfile.TemporaryDirectory(prefix='openpal4-hd-download-') as tmp:
-        archive = Path(tmp) / 'ui.zip'
-        with urllib.request.urlopen(url, timeout=30) as response, archive.open('xb') as out:
-            remaining = expected['size'] + 1
-            while remaining:
-                chunk = response.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    break
-                out.write(chunk)
-                remaining -= len(chunk)
-        return install(archive, destination_root, expected)
+    with tempfile.TemporaryFile() as verified:
+        # The installed updater embeds the same policy as the source module.
+        # Pass the verified handle directly; never reopen a replaceable path.
+        linux_update.download_asset(f'hd-ui-v{version}', f'OpenPAL4-HD-UI-{version}.zip',
+                                    expected['size'], expected['sha256'], verified, cancelled)
+        linux_update.check_active(cancelled)
+        return _install_verified(verified, Path(destination_root), expected)

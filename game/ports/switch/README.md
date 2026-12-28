@@ -12,9 +12,7 @@
 `python game/ports/switch/package_launcher.py pal4_vulkan.nro OUT --notes "更新说明"`
 生成；OUT 选空目录。默认只生成主 NRO、`latest.json` 与校验清单。Release
 附件仍名为 `latest.json`，在线更新读取 `updates` 分支根目录的 `switch.json`
-（`https://gitee.com/betesla/OpenPAL4/raw/updates/switch.json`）。旧启动器通过
-`switch-update` 兼容标签读取原路径 `latest.json`，新启动器不回退到旧路径。
-默认仓库 betesla/OpenPAL4；本地打包不会自动上传。
+（[CNB 主源](https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/updates/switch.json)，失败回退 [GitHub](https://raw.githubusercontent.com/betesla/OpenPAL4/updates/switch.json)）。旧 Gitee 频道保留 0.1.10 作为过渡，以后只发布到 CNB 与 GitHub。本地打包不会自动上传。
 
 「关于」显示[核心版本](../../../launcher/versions/core.txt)和
 [Switch 版本](../../../launcher/versions/switch.txt)。NACP、文件名、标签及更新判断
@@ -23,8 +21,8 @@
 旧清单只有 `versionName` 时仍可使用；仅核心版本变化不会提示升级或重发旧包。
 
 如 0.1.2 在检查更新时提示 SSL 证书错误，先检查主机日期和时间。仍失败时，
-从 [Gitee 发行版](https://gitee.com/betesla/OpenPAL4/releases) 或
-[GitHub 发行版](https://github.com/betesla/OpenPAL4/releases) 下载 0.1.3
+从 [CNB 发行版](https://cnb.cool/OpenPAL4/OpenPAL4/-/releases) 或
+[GitHub 发行版](https://github.com/betesla/OpenPAL4/releases) 下载 0.1.10
 或更新的 Switch 主 NRO，按上面的路径手动替换一次，原 HOME 入口和存档不变。
 新版本从只读 RomFS 加载更新和反馈服务的[根证书](certs/README.md)，
 不需要在 SD 卡安装证书。参见[双端发布](../../../docs/BUILDING.md#switch-releases)。
@@ -39,23 +37,21 @@
 方向键或摇杆选择、A 确认、B 返回，也可直接点按四张卡片、底部按钮、文件切换及复选框。
 启动前显示数据检查结果；缺少资源时直接指出具体目录、文件或未完成的导入。
 首次使用可点按数据提示或进入「使用帮助」；「关于」列出构建日期、Git 短提交号、
-发布页、支持群和致谢，并显示可直接扫描的 Gitee 项目二维码（离线内置）。
+发布页、支持群和致谢，并显示可直接扫描的 CNB 项目二维码（离线内置）。
 长文本可用方向键上下滚动，或点按下方的「上翻」「下翻」。
 勾选覆盖后，确认操作与「导入」位置分开，避免连点覆盖。
 应用内的标题、读档、剧情、战斗和系统界面复用已有点击入口。
 触屏只接受单指点击，松手触发一次；不模拟摇杆、滑动或额外的虚拟按键。
 启动器第一帧提交后将版本和实际路径写入 `sdmc:/switch/pal4-vulkan/boot.log`。
 网络可用且配置发行仓库时自动检查更新；仅发现新版才显示版本号右侧的下载图标。
-点按图标或在上排向上选择，查看版本与说明。确认才下载，进度页可取消，校验完成后再次确认安装。
+点按图标或在上排向上选择，查看版本与说明。手动更新需确认下载和安装，自动更新会在启动时下载、校验并重启；进度页可取消。
 可在首页按 X 手动重新检查。构建参数
-`-DPAL4_SWITCH_UPDATE_REPO=owner/repo` 指定公开 Gitee 仓库；
+`-DPAL4_SWITCH_UPDATES=OFF` 可关闭在线更新；
 未配置时离线功能仍可用。检查过程中可以先进入数据导入，亦可启动或退出；
 启动或退出时会取消联网任务。更新只允许覆盖本次实际启动的
 `sdmc:/switch/pal4-vulkan/pal4_vulkan.nro`，其他入口需手动更新。
 
-清单重定向必须使用 HTTPS，保持仓库名及 `/raw/updates/switch.json` 路径；
-仅允许 Gitee 主站及其原始文件 CDN。安装包仍按同仓库 Release、编号附件和
-Foruda 下载路径分别校验。可在安装了 libcurl 开发包的 Linux 主机上，从仓库根目录运行
+清单只允许两个固定的 HTTPS 路径，安装包只接受对应来源的 Release 与附件 CDN。大小、SHA-256 或 NRO 版本校验不通过时不安装。可在安装了 libcurl 开发包的 Linux 主机上，从仓库根目录运行
 `c++ -std=c++20 -I. launcher/ports/switch/tests/update_urls_tests.cpp -lcurl -o /tmp/switch-urls && /tmp/switch-urls`
 离线验证，不会访问线上服务。
 

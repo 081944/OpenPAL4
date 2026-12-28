@@ -564,7 +564,7 @@ void CopyGroup() {
         }else if(_page==Saves)show(0,check(_overwrite,@"覆盖同编号存档（先备份旧档和预览图）"));
         else if(_page==Data)show(0,check(_withSaves,@"同时导入数据包里的游戏存档（不会覆盖现有存档）"));
         if(_page==About){
-            show(0,@"GitHub");show(1,@"Gitee");show(2,@(ui::copyGroup));
+            show(0,@"GitHub");show(1,@"CNB");show(2,@(ui::copyGroup));
             show(3,_credits?@(ui::teamLabel):@(ui::creditsLabel));
             if(!_credits)for(int i=0;i<int(ui::contributors.size());++i){
                 const auto& person=ui::contributors[i];
@@ -788,7 +788,7 @@ void CopyGroup() {
         if(_page==About){
             if(i>=10)OpenSite(ui::contributors.at(i-10).url);
             else if(i==3)[self showAbout:!_credits];
-            else if(i==0 || i==1)OpenSite(i==0?ui::github:ui::gitee);
+            else if(i==0 || i==1)OpenSite(i==0?ui::github:ui::cnb);
             else {CopyGroup();SetText(_title,[NSString stringWithFormat:@"已复制 QQ 群号：%@",@(ui::qq)]);}
             return;
         }

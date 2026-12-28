@@ -115,7 +115,7 @@ ui::Rect Bounds(Action id) {
         return ui::crashBox;
     case Github:
         return {72, 608, 218, 76};
-    case Gitee:
+    case Cnb:
         return {306, 608, 218, 76};
     case QQ:
         return {540, 608, 284, 76};
@@ -141,8 +141,8 @@ std::wstring Label(Action id, const View &view) {
         return view.report;
     case Github:
         return L"GitHub ↗";
-    case Gitee:
-        return L"Gitee ↗";
+    case Cnb:
+        return L"CNB ↗";
     case QQ:
         return L"复制 QQ 群号 " + Wide(ui::qq);
     case Back:

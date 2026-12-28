@@ -106,7 +106,12 @@ def check(current, cancelled=None):
 
 
 def download(info, stream, cancelled=None):
-    for url in assets(info["tag"], PACKAGE):
+    download_asset(info["tag"], PACKAGE, info["size"], info["sha256"], stream, cancelled)
+
+
+def download_asset(tag, filename, size, checksum, stream, cancelled=None):
+    """One pin for both sources. Callers provide a private, seekable file."""
+    for url in assets(tag, filename):
         check_active(cancelled)
         stream.seek(0)
         stream.truncate()
@@ -115,12 +120,12 @@ def download(info, stream, cancelled=None):
             with fetch(url) as response:
                 while chunk := response.read(1024 * 1024):
                     check_active(cancelled)
-                    if stream.tell() + len(chunk) > info["size"]:
+                    if stream.tell() + len(chunk) > size:
                         raise ValueError("更新包过大")
                     digest.update(chunk)
                     stream.write(chunk)
             check_active(cancelled)
-            if stream.tell() != info["size"] or digest.hexdigest() != info["sha256"]:
+            if stream.tell() != size or digest.hexdigest() != checksum:
                 raise ValueError("更新包大小或 SHA-256 校验失败")
             stream.seek(0)
             return

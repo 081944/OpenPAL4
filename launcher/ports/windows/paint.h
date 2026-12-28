@@ -18,7 +18,7 @@ enum Action {
     Update,
     Crash,
     Github,
-    Gitee,
+    Cnb,
     QQ,
     Back,
     Download,
