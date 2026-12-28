@@ -35,6 +35,9 @@ public:
     // Native custom overlays replace only the buttons, not gestures or the stick.
     void SetInteractionHint(portable::InteractionHint hint) { layout_.hint=hint; }
     void UseExternalButtons(bool enabled) { layout_.externalButtons=enabled; }
+    // A native view can disappear without the touch mode changing (combat
+    // command -> combo). Its late release belongs to the old page generation.
+    void ResetExternalButtons() { externalHeld_={}; presses_={}; }
     void ExternalButton(TouchButton button,bool down);
     bool JumpVisible() const {return fieldJumpAvailable_ || Held(TouchButton::y);}
 

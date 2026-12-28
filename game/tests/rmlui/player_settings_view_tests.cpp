@@ -98,19 +98,24 @@ void Run(Rml::Context& c,const std::string& assets){
  const PlayerSettingOption frame{"FrameRateLimit","Display","帧率上限",{"不限制","30","60","90","120"},0};
  const PlayerSettingOption filter{"Anisotropy","Display","各向异性过滤",{"关闭","2×","4×","8×","16×"},0};
  const PlayerSettingOption distance{"RenderDistance","Display","渲染距离",{"1×","2×","3×","4×","5×","6×","7×","8×"},0};
+ const PlayerSettingOption scale{"RenderScalePercent","Display","渲染缩放",{"50%","67%","75%","85%","100%"},4};
  for(const auto dimensions:{Rml::Vector2i{800,600},Rml::Vector2i{640,360}}){
   c.SetDimensions(dimensions);
   for(const auto owner:{pal4::rmlui::DisplaySettingsOwnership::app,pal4::rmlui::DisplaySettingsOwnership::system}){
    auto extra=pal4::rmlui::CreatePlayerSettingsView(c,assets,owner);
-   extra->Configure({}, {quality,frame,filter,distance});extra->Show(current,modes);extra->Draw(0);
-   auto& region=Find(c,"SettingsRows");auto& bottom=Find(c,"NextRenderDistance");
+   extra->Configure({}, {quality,frame,filter,distance,scale});extra->Show(current,modes);extra->Draw(0);
+   auto& region=Find(c,"SettingsRows");auto& bottom=Find(c,"NextRenderScalePercent");
    const auto top=region.GetAbsoluteOffset(Rml::BoxArea::Content).y;
    const auto y=bottom.GetAbsoluteOffset(Rml::BoxArea::Border).y;
    Check(y>=top && y+bottom.GetBox().GetSize(Rml::BoxArea::Border).y<=top+region.GetClientHeight()+1,
          "new display options do not fit the viewport");
    Click(c,*extra,"NextFrameRateLimit");Click(c,*extra,"NextAnisotropy");Click(c,*extra,"NextRenderDistance");
-   Check(extra->Options()[1].value==1 && extra->Options()[2].value==1 && extra->Options()[3].value==1,
+   Click(c,*extra,"PreviousRenderScalePercent");
+   Check(extra->Options()[1].value==1 && extra->Options()[2].value==1 && extra->Options()[3].value==1 &&
+         extra->Options()[4].value==3 && !extra->TakeApplyRequest(),
          "new display pointer controls failed");
+   extra->Key(PlayerSettingsKey::decrease);
+   Check(extra->Options()[4].value==2,"controller render scale edit failed");
    Click(c,*extra,"ApplySettings");Check(extra->TakeApplyRequest().has_value(),"new display options did not apply");
    extra->SetApplyResult(true,"");extra->Hide();c.Update();
   }
@@ -118,11 +123,11 @@ void Run(Rml::Context& c,const std::string& assets){
  // More rows than the viewport should scroll with keyboard/controller focus.
  c.SetDimensions({800,600});
  auto scrollView=pal4::rmlui::CreatePlayerSettingsView(c,assets);
- scrollView->Configure({}, {quality,frame,filter,{"Extra1","Display","Extra 1",{"Off","On"},0},
+ scrollView->Configure({}, {quality,frame,filter,distance,scale,{"Extra1","Display","Extra 1",{"Off","On"},0},
                            {"Extra2","Display","Extra 2",{"Off","On"},0},
                            {"Extra3","Display","Extra 3",{"Off","On"},0}});
  scrollView->Show(current,modes);scrollView->Draw(0);
- for(int i=0;i<10;++i)scrollView->Key(PlayerSettingsKey::next);
+ for(int i=0;i<12;++i)scrollView->Key(PlayerSettingsKey::next);
  c.Update();Check(Find(c,"SettingsRows").GetScrollTop()>0,"controller focus did not scroll overflowing rows");
  scrollView->Key(PlayerSettingsKey::increase);
  Check(scrollView->Options().back().value==1,"scrolled controller option did not change");

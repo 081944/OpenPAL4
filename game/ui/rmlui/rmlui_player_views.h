@@ -141,6 +141,7 @@ public:
     void PrepareDialog();
     void PreloadDialogue();
     void DrawDialog(float elapsed);
+    void StatusGamepad(bool held,bool pressed,bool released);
     HudCorner SyncHudLayout(HudLayoutMode);
     void SyncSceneHud();
     void HudPointerMove(float x, float y

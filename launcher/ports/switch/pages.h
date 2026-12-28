@@ -1,16 +1,23 @@
 #pragma once
 #include "launcher/core/flow/launcher_flow.h"
 #include "screen.h"
-#include "gitee_qr.h"
+#include "cnb_qr.h"
 #include <string>
 
 namespace pal4::switch_game {
-inline void Header(Screen &s, std::string_view version, int themeMode, bool themeFocused) {
+inline void Header(Screen &s, int themeMode, bool themeFocused) {
     s.rect(0, 0, W, H, s.colors.background);
     s.text(ui::titleBox.x, ui::titleBox.y, ui::title, 42, s.colors.text);
     s.text(ui::disclaimerBox.x, ui::disclaimerBox.y, ui::disclaimer, 21, s.colors.muted);
-    auto v = ui::versionBox;
-    s.text(v.x + v.w - s.measure(version, 24), v.y + 10, version, 24, s.colors.accent, v.w);
+    // Use the same two independent build inputs as About and the OTA manifest.
+    constexpr auto v = ui::versionBox;
+    static const auto versions = ui::homeVersions(PAL4_CORE_VERSION, "Switch", PAL4_SWITCH_VERSION);
+    const auto &[core, port] = versions;
+    int size = 21;
+    while (size > 12 && std::max(s.measure(core,size),s.measure(port,size)) > v.w) --size;
+    const int x = v.x + v.w - std::max(s.measure(core,size),s.measure(port,size));
+    s.text(x, v.y, core, size, s.colors.muted, v.w);
+    s.text(x, v.y + v.h/2, port, size, s.colors.muted, v.w);
     s.themeButton(themeMode, themeFocused);
 }
 
@@ -27,21 +34,35 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
         }
         s.rect(x-16,y+15,32,4,arrow);
     }
-    for (int i = 0; i < 4; ++i) {
-        auto b = ui::card(i);
-        const bool selected = focus == Item(i);
+    for (const auto &item : ui::homeItems) {
+        const auto b = item.box;
+        const bool selected = focus == Item(ui::homeIndex(item.action));
+        if (item.footer) {
+            s.button(b, item.title, selected);
+            continue;
+        }
+        const auto ink = selected ? s.colors.onPrimary : s.colors.text;
         s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
-        s.text(b.x+28, b.y+16, ui::cardTitle(i), 30, selected ? s.colors.onPrimary : s.colors.text);
-        s.text(b.x+29, b.y+63, ui::cardHint(i), 20, selected ? s.colors.onPrimary : s.colors.muted);
-        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, s.colors.onPrimary);
+        const bool data = item.action == ui::HomeAction::Data;
+        s.text(b.x+28, b.y+16, item.title, 30, ink);
+        s.text(b.x+29, b.y+63, data ? "从 SD 卡导入，或使用局域网共享" : item.hint, 20, selected ? ink : s.colors.muted);
+        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, ink);
+        if (!data) continue;
+        const std::string readiness = "SD 卡  ·  " + (missing.empty() ? std::string("游戏数据已就绪") : missing);
+        const int limit = b.w - 486;
+        const int width = std::min(limit, s.measure(readiness, 21));
+        s.text(b.x+b.w-93-width, b.y+(width == limit ? 25 : 42), readiness, 21,
+               selected ? ink : missing.empty() ? s.colors.accent : s.colors.warning, width, 2);
+        if (!selected) for (int n=0;n<12;++n) {
+            s.rect(b.x+b.w-52+n,b.y+b.h/2-12+n,4,2,s.colors.muted);
+            s.rect(b.x+b.w-52+n,b.y+b.h/2+11-n,4,2,s.colors.muted);
+        }
     }
-    const auto data = ui::statusBox;
-    s.text(data.x, data.y, missing.empty() ? "游戏数据已就绪" : missing, 20,
-           missing.empty() ? s.colors.accent : s.colors.warning, data.w);
-    if (!missing.empty() && s.measure(missing, 20) < data.w - 280)
-        s.text(data.x+data.w-255, data.y, "首次使用？点此查看帮助", 20, s.colors.accent);
-    s.text(data.x, data.y+34, status.empty() ? "A 确认     B 返回     X 检查更新" : status,
-           18, s.colors.muted, data.w);
+    const auto panel = ui::statusBox;
+    s.box(panel, s.colors.panel, s.colors.border);
+    s.text(panel.x+24, panel.y+22, status.empty() ? "A 确认     B 返回     X 检查更新" : status,
+           20, s.colors.muted, panel.w-260);
+    s.text(panel.x+panel.w-210, panel.y+22, "点击查看使用帮助", 20, s.colors.accent);
     if (extras.crash) {
         const auto c = ui::crashBox;
         const auto tint = ui::warningFill(s.colors, armTicksToNs(armGetSystemTick()) / 1000000);
@@ -50,8 +71,23 @@ inline void Home(Screen &s, Item focus, Extras extras, const std::string &missin
         s.text(c.x+265, c.y+27, "有一条待提交的崩溃记录，确认后才会上传", 20, s.colors.text);
         if (focus == Item::crash) s.text(c.x+c.w-58,c.y+22,"A",25,s.colors.warning);
     }
-    for (int i = 0; i < 3; ++i)
-        s.button(ui::footer(i), ui::footerLabels[i], focus == Item(i+4));
+}
+
+inline void ManageData(Screen &s, int index) {
+    s.text(72, 145, ui::dataManager, 30, s.colors.text);
+    for (int i = 0; i < ManageCount; ++i) {
+        const bool sharing = ManageItem(i) == Item::lan;
+        const auto b = ImportChoice(i);
+        const bool selected = index == i;
+        s.box(b, selected ? s.colors.primary : s.colors.panel, selected ? s.colors.accent : s.colors.border, selected ? 3 : 2);
+        s.text(b.x+28, b.y+16, sharing ? "局域网共享" : ui::dataChoices[i].title, 27, selected ? s.colors.onPrimary : s.colors.text);
+        s.text(b.x+28, b.y+58, sharing ? "发现并配对设备，下载游戏数据，自动同步存档" : ui::dataChoices[i].hint,
+               20, selected ? s.colors.onPrimary : s.colors.muted);
+        if (selected) s.text(b.x+b.w-60, b.y+37, "A", 25, s.colors.onPrimary);
+    }
+    s.text(72, 594, "本地导入请将文件放在 SD 卡根目录或 switch 目录。默认保留已有存档。", 20, s.colors.muted);
+    s.text(72, 646, "上下选择   A 确认", 22, s.colors.muted);
+    s.button(Back, "B 返回");
 }
 
 inline void Progress(Screen &s, const launcher::View &view, std::string_view status) {
@@ -81,9 +117,9 @@ inline bool InfoPage(Screen &s, Page page, const launcher::Update &update, int s
         s.rect(x, y, side, side, 0xffffff);
         for (int row = 0; row < 29; ++row)
             for (int col = 0; col < 29; ++col)
-                if ((giteeQr[row] >> col) & 1u)
+                if ((cnbQr[row] >> col) & 1u)
                     s.rect(x + (margin + col) * scale, y + (margin + row) * scale, scale, scale, 0);
-        s.text(x + 30, y + side + 18, "Gitee 项目主页", 22, s.colors.accent);
+        s.text(x + 30, y + side + 18, "CNB 项目主页", 22, s.colors.accent);
     }
     const bool more = s.text(72, 207, copy, 22, s.colors.text, about ? 864 : 1136, 12, scroll);
     if (help && !scroll) s.text(72, 504, "Switch：将数据包复制到 SD 卡根目录，重新进入导入页面即可选择。", 21, s.colors.accent);
@@ -94,16 +130,16 @@ inline bool InfoPage(Screen &s, Page page, const launcher::Update &update, int s
     return more;
 }
 
-inline void Options(Screen &s, Page page, std::string_view filename, bool option, bool performance,
+inline void Options(Screen &s, Page page, std::string_view packagePath, bool option,
                     bool multiple, bool uploading) {
     if (Files(page)) {
         const bool saves = page == Page::saves;
         s.text(72, 150, saves ? ui::importSaves : ui::importData, 27, s.colors.accent);
-        if (filename.empty()) {
+        if (packagePath.empty()) {
             s.text(72, 215, saves ? "SD 卡未发现 .pal4save" : "SD 卡未发现 .pal4data", 22, s.colors.text);
             s.text(72, 280, "请将文件放在 SD 卡根目录或 switch 目录，再重新进入此页面。", 21, s.colors.muted);
         } else {
-            s.text(72, 211, filename, 21, s.colors.text, 1136, 2);
+            s.text(72, 211, packagePath, 21, s.colors.text, 1136, 2);
             s.button(Option, std::string(option ? "[已选] " : "[未选] ") +
                 (saves ? "覆盖已有存档（会备份）" : "同时导入存档") + "   X 切换");
             if (multiple) {
@@ -112,17 +148,13 @@ inline void Options(Screen &s, Page page, std::string_view filename, bool option
             }
             s.button(Accept, "A 导入", true);
         }
-    } else if (page == Page::settings) {
-        s.text(72, 150, "画质预设", 27, s.colors.accent);
-        s.button(Quality, performance ? "性能优先：关闭阴影" : "原画质：保留阴影", true);
-        s.text(72, 310, "点按画质或按左右键切换并保存，其他设置请在游戏内调整。", 20, s.colors.muted);
     } else if (page == Page::install) {
         s.text(72, 150, "更新已下载并验证", 27, s.colors.accent);
         s.button(Accept, "A 安装更新并重启", true);
     } else if (page == Page::replace) {
         s.text(72, 150, "确认覆盖已有存档？", 27, s.colors.warning);
         s.text(72, 215, "同槽旧存档及预览会先备份，再导入新存档。请确认存档包：", 21, s.colors.text);
-        s.text(72, 285, filename, 20, s.colors.text, 1136, 3);
+        s.text(72, 285, packagePath, 20, s.colors.text, 1136, 6);
         s.button(Replace, "A 确认覆盖并备份", true);
     } else if (page == Page::crash) {
         s.text(72, 150, ui::upload, 27, s.colors.warning);

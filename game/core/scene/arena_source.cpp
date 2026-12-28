@@ -400,7 +400,7 @@ Actor ArenaSource::ReadOriginalActorResource(std::string_view directory,std::str
     if(lazy_animations){
         auto catalog=CreateOriginalAnimations(directory,std::move(hierarchy));
         for(const auto& name:catalog.names)actor.clips.push_back({name,0,{}});
-        actor.clip_loader=[store=std::move(catalog.store)](std::string_view name){return store->Get(name);};
+        actor.clip_loader=OriginalAnimationLoader{std::move(catalog.store)};
         return actor;
     }
     auto [package,prefix]=OriginalDirectory(directory);auto& source=impl_->originals.at(package);const auto& names=source->AnimationNames(prefix,impl_->animation_catalog_scans,impl_->animation_catalog_cache_hits,impl_->animation_name_list_loads,impl_->animation_names_enumerated,impl_->animation_find_probes);
@@ -462,12 +462,17 @@ OriginalAnimationCatalog ArenaSource::CreateOriginalAnimations(std::string_view 
     if(result.store)++impl_->animation_store_cache_hits;
     else {
         std::weak_ptr<Impl> observer=impl_;
+        OriginalAnimationStore::MemberFits fits;
+        if(package=="palactor.cpk")fits=[archive,prefix](std::string_view name,std::size_t limit){
+            const auto member=archive->reader.Find(prefix+std::string(name)+".anm");
+            return member && member->decoded_bytes<=limit && member->packed_bytes<=limit;
+        };
         result.store=std::make_shared<OriginalAnimationStore>(std::move(hierarchy),result.names,
             [archive,prefix,package,observer](std::string_view name){
                 const auto member=prefix+std::string(name)+".anm";auto data=archive->reader.Read(member);
                 if(auto owner=observer.lock())owner->Record(member,package,data.size());
                 return data;
-            });
+            },std::move(fits));
         impl_->animation_stores.insert_or_assign(key,result.store);
         ++impl_->animation_store_cache_creations;
     }

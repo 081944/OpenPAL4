@@ -112,6 +112,10 @@ struct Entry final:ICombatActorStartServices {
         model.CleanupSkills(skills);(void)model.RebuildStats();
     }
     void PreparePlayer(CombatPlayerModel&,std::uint32_t) override{trace.push_back("player");}
+    void ApplyMonsterEntrySkill(std::uint32_t actor,std::uint32_t skill) override{
+        Check(actor && skill==17020u && scheduler->ActionState(actor)==1u,"field status before monster joined");
+        trace.push_back("incense");
+    }
     void InitializeMonster(CombatMonsterModel&,std::uint32_t actor,std::uint32_t slot,CombatStageEntry& stage) override{
         trace.push_back("monster-slot"+std::to_string(slot));scheduler->SetActionState(actor,1);stage.Join(actor);
     }
@@ -127,18 +131,62 @@ int main(int argc,char** argv){
         const std::filesystem::path path(argv[1]);auto source=std::make_shared<ArenaSource>(path);
         const auto database=ReadOriginalDatabasePackage(path);const auto data=ReadOriginalCombatData(database);
         const auto player_data=ReadOriginalPlayerData(database);
-        PlayerRoster players;players.Prepare(player_data.roles,player_data.upgrades,[&](std::string_view name){
+        const auto load_actor=[&](std::string_view name){
             return source->ReadOriginalActorResource("gamedata\\PALActor\\"+std::string(name)+"\\",name,{},true);
-        });
+        };
+        PlayerRoster players;players.Prepare(player_data.roles,player_data.upgrades,load_actor);
         for(unsigned i=1;i<4;++i)const_cast<PlayerSlot&>(players.Slots()[i]).inventory_enabled=true;
         PlayerEquipment inventory(players,player_data.equipment);Events events;Equipment equipment;
         std::array<CombatRoster::PlayerBinding,4> bindings{};
-        for(unsigned i=0;i<4;++i)bindings[i]={players.Slots()[i].role.Text("RA_MODEL"),&events,&equipment};
+        for(auto& binding:bindings)binding={&events,&equipment};
+        {
+            // One platform, no reload. Q06 changes all three costumes at 70200,
+            // then restores Tianhe and Mengli before Lingsha.
+            CombatActorRegistry actors;Lifecycle life;CombatModelPool models(source,life);
+            CombatRoster normal(data,actors,models),quick(data,actors);
+            const auto change=[&](unsigned slot,const char* name){
+                players.ReplaceDetachedModel(slot,name,std::make_unique<Actor>(load_actor(name)));
+            };
+            const auto enter=[&](std::array<std::string_view,3> expected){
+                for(auto* battle:{&normal,&quick}){
+                    battle->CreatePlayers(players,inventory.Instances(),bindings);
+                    Check(battle->Players().size()==4,"garb changed party membership");
+                    for(const auto& entry:battle->Players()){
+                        const auto index=entry.source_index;
+                        const auto& slot=players.Slots()[index];
+                        if(index<expected.size())
+                            Check(entry.model->RequestedModel()==expected[index],"Combat reused an earlier costume");
+                        if(battle->HasModelPool()){
+                            entry.model->Cache().Activate();
+                            Check(entry.model->Cache().Current().playback.ModelName()==slot.role.Text("RA_MODEL") &&
+                                  entry.model->Model().mesh.vertices.size()==slot.actor->mesh.vertices.size(),
+                                  "Combat loaded the wrong costume geometry");
+                        }
+                    }
+                    battle->Clear();
+                    Check(!actors.Size(),"garb regression leaked Combat players");
+                }
+            };
+            enter({"101","103","106"});
+            change(0,"102");change(1,"104");change(2,"107");
+            enter({"102","104","107"});
+            change(0,"101");change(2,"106");
+            enter({"101","104","106"});
+            change(1,"103");
+            enter({"101","103","106"});
+            models.Clear();
+            std::cout<<"Combat garb: original -> Qionghua -> partial return -> original (normal and quick) passed\n";
+        }
         ChapterCombatRuntime* current{};
         ChapterCombatRuntime host([]{return std::optional<std::int32_t>{1};},[](std::string_view s){return std::string(s);},
             [](std::uint32_t){},[&](std::uint32_t,std::uint32_t h){current->AssignRequest(h);});current=&host;
         TiXmlElement request("CombatParam");
-        for(int id:{2500,2501}){auto* child=new TiXmlElement("CbMonster");child->SetAttribute("MonsterId",id);child->SetAttribute("CombatPosition",2);request.LinkEndChild(child);}
+        for(int id:{2500,2501}){
+            auto* child=new TiXmlElement("CbMonster");
+            child->SetAttribute("MonsterId",id);child->SetAttribute("CombatPosition",2);
+            child->SetAttribute("MonsterAbState",id==2500?1:0);
+            request.LinkEndChild(child);
+        }
         host.DispatchCombat(3,request);ChapterCombatRequestConfig config(host);
         CombatActorRegistry registry;Lifecycle lifecycle;CombatModelPool pool(source,lifecycle);CombatRoster roster(data,registry,pool);
         pal4::NativeScriptEventRouter router;World renderer;CombatWorldScene world(source,"M01",registry,router,renderer);
@@ -208,7 +256,7 @@ int main(int argc,char** argv){
             Check(!scheduler.Paused(),"ready stage insertion did not resume SystemManager");
             system.state=1;
             Check(start.HasPlayers() && roster.Players().size()==4 && stage.Stage().size()==2 && stage.PlayerStage().size()==3 && world.ModelCount()==5,"actor creation did not retain reserve or join real stage/world");
-            Check(entry.trace==std::vector<std::string>{"monster","monster-slot2","monster","monster-slot0","source0","player","player-slot0","source1","player","player-slot1","source2","player","player-slot2","source3","player"},"actor creation order or slot selection differs");
+            Check(entry.trace==std::vector<std::string>{"monster","monster-slot2","incense","monster","monster-slot0","source0","player","player-slot0","source1","player","player-slot1","source2","player","player-slot2","source3","player"},"actor creation order or slot selection differs");
             Check(roster.Players()[3].position==3 && !roster.Players()[3].model->Cache().Active(),"full Player formation changed or initialized reserve");
             unsigned checked=0;
             ValidateCombatReadyFormation(roster,stage.PlayerStage(),registry,[&](auto actor){(void)scheduler.ActionState(actor);++checked;});

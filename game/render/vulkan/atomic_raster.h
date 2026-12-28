@@ -15,11 +15,22 @@
 
 namespace pal4::vulkan {
 class VulkanRenderTexture;
+class StaticMeshHint;
 struct AtomicRasterMetrics {
     std::uint64_t gpuSkinVertices{},indexedDraws{},paletteDescriptorAllocations{},cpuSkinVertices{};
     double beginMs{},textureMs{},bufferMs{},recordMs{};
     std::uint64_t textureUploads{},textureCacheHits{},bufferUploads{},bufferAllocations{},bufferReuses{},bufferPoolBytes{},drawCalls{},stateBindings{},stateBindingsAvoided{},descriptorAllocations{},descriptorCacheHits{};
     std::uint64_t staticBufferEntries{},staticBufferBytes{},staticBufferFallbacks{},staticBufferEvictions{},staticBufferEntryLimit{},staticBufferPages{};
+    std::uint64_t staticPageReuses{},singleCoverageDraws{},pairedFaceDraws{},solidDraws{};
+};
+// Facts from the immutable upload and this draw's live projection. Never
+// change a cached index range or the material shared by the next camera.
+struct StaticDrawInfo {
+    bool singlePass{},solidVertices{},coveredBsp{},worldDiffuse{};
+    // Retained front indices: 3 or 6 in one run; 12 in two runs of
+    // six starting at relative offsets 0 and 12 (two crossed cards).
+    std::uint32_t repeatedIndices{};
+    StaticMeshHint* bufferHint{}; // borrowed only for this synchronous lookup
 };
 // Limits redundant state suppression to a synchronous render range without
 // external Vulkan commands. Nested scopes invalidate the surrounding state.
@@ -58,6 +69,7 @@ public:
 #ifdef __SWITCH__
     // Called once with an idle device before preparing static scene resources.
     void BeginStaticPreparation();
+    void PrimeStaticTexture(rw::Texture*,bool worldDiffuse=false);
     bool PrimeStaticMesh(const AtomicMesh&,const void* key,const std::shared_ptr<void>& lease);
 #endif
     void Begin();
@@ -65,15 +77,20 @@ public:
     struct SkinTransform {std::size_t firstBatch;std::array<float,16> mvp;};
     // lightUv contains two packed pairs of uint16 indices, environmentColor the
     // corresponding weights. Each bone occupies three affine rows in the palette.
-    void DrawSkinRanges(const AtomicMesh&,std::span<const SkinTransform>,std::span<const std::array<float,4>> rows);
+    void DrawSkinRanges(const AtomicMesh&,std::span<const SkinTransform>,std::span<const std::array<float,4>> rows,
+                        const std::shared_ptr<void>& bindLease={});
     void DrawParticles(std::span<const portable::ParticleInstance>,rw::Texture*,const std::array<float,16>&);
-    void DrawStatic(const AtomicMesh&,const std::array<float,16>&,const void* key,std::weak_ptr<void> lease);
+#ifdef __SWITCH__
+    void PrefetchStaticBuffer(const void* key,const StaticMeshHint& hint) noexcept;
+#endif
+    void DrawStatic(const AtomicMesh&,const std::array<float,16>&,const void* key,const std::shared_ptr<void>& lease,
+                    StaticDrawInfo info={});
     // The sampled image must live through submission and GPU completion.
     void DrawWithRenderTexture(const AtomicMesh&,const std::array<float,16>&,const VulkanRenderTexture&);
 private:
-    void Record(const AtomicMesh&,const std::array<float,16>&,const VkRect2D*,VkDescriptorSet,const void* staticKey=nullptr,std::weak_ptr<void> lease={},
+    void Record(const AtomicMesh&,const std::array<float,16>&,const VkRect2D*,VkDescriptorSet,const void* staticKey=nullptr,const std::shared_ptr<void>& lease={},
                 std::span<const portable::ParticleInstance> particles={},std::span<const SkinTransform> transforms={},
-                std::span<const std::array<float,4>> rows={});
+                std::span<const std::array<float,4>> rows={},StaticDrawInfo info={});
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

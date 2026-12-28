@@ -58,9 +58,9 @@ final class ImportGuide extends LauncherSheet {
         steam = BuildConfig.STEAM_DATA;
         include = false;
         onImport = accept;
-        importSaves = action("导入存档", false);
+        importSaves = action(SAVE_IMPORT_ACTION, false);
         importSaves.setOnClickListener(v -> openImport(true));
-        export = action("导出存档", false);
+        export = action(SAVE_EXPORT_ACTION, false);
         export.setOnClickListener(v -> {
             dialog.dismiss();
             onExport.accept(storage);
@@ -167,7 +167,7 @@ final class ImportGuide extends LauncherSheet {
             add(body, muted("两个位置的文件相互独立。切换不会搬移或删除原有数据。"), 6);
         } else {
             add(body, saveActions, 14);
-            add(body, muted("导出为 .pal4save，保存在系统「下载」文件夹。仅包含普通存档和预览图。"), 6);
+            add(body, muted("导出为 .pal4save，保存在系统「下载」文件夹。" + SAVE_EXPORT_HINT), 6);
         }
         primary.setText(onStorage != null ? "使用此位置" : BuildConfig.STEAM_DATA ? "下载或导入游戏数据" : LauncherUi.IMPORT_DATA);
         updateHint(hint);

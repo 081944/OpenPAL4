@@ -90,7 +90,7 @@ public final class VulkanActivity extends SDLActivity {
         });
     }
     private static native void nativeRequestBackgroundSave();
-    private static native void nativeSetRenderSettings(int fpsLimit, int anisotropy, int distance);
+    private static native void nativeSetRenderSettings(int fpsLimit, int anisotropy, int distance, int scale);
 
     public boolean saveForceVirtualPad(boolean enabled) {
         return AndroidGameSettings.displaySettings(this).edit()
@@ -99,11 +99,12 @@ public final class VulkanActivity extends SDLActivity {
 
     // Called on the SDL thread when applying the shared in-game display page.
     // Keep the active Surface and samplers unchanged until the next launch.
-    public boolean saveRenderSettings(int fps, int anisotropy, int distance) {
+    public boolean saveRenderSettings(int fps, int anisotropy, int distance, int scale) {
         return AndroidGameSettings.displaySettings(this).edit()
             .putInt(AndroidGameSettings.FPS_LIMIT, RenderSettings.fpsLimit(fps))
             .putInt(AndroidGameSettings.ANISOTROPY, RenderSettings.anisotropy(anisotropy))
             .putInt(AndroidGameSettings.RENDER_DISTANCE, RenderSettings.renderDistance(distance))
+            .putInt(AndroidGameSettings.RENDER_SCALE_PERCENT, RenderSettings.renderScalePercent(scale))
             .commit();
     }
     private int frameRateLimit;
@@ -1098,7 +1099,8 @@ public final class VulkanActivity extends SDLActivity {
         nativeEnableCustomPad(padLayout != null && padLayout.enabled());
         frameRateLimit = allowMenu ? AndroidGameSettings.fpsLimit(this) : 0;
         nativeSetRenderSettings(frameRateLimit, allowMenu ? AndroidGameSettings.anisotropy(this) : 1,
-            allowMenu ? AndroidGameSettings.renderDistance(this) : 1);
+            allowMenu ? AndroidGameSettings.renderDistance(this) : 1,
+            allowMenu ? AndroidGameSettings.renderScalePercent(this) : 100);
         AndroidGameSettings.Tilt tilt = AndroidGameSettings.Tilt.read(prefs);
         if (allowMenu && tilt.enabled) combatTilt = new CombatTiltSensor(this, tilt);
         nativeSetStoryAutoAdvance(allowMenu && prefs.getBoolean(STORY_AUTO_ADVANCE, false));

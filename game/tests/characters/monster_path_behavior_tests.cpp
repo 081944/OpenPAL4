@@ -312,6 +312,15 @@ void SharedWorldSource(const std::filesystem::path& game,const std::string& worl
         CollisionMesh no_walls;MonsterCombatCollector adjacent(actors,group,*player_view,no_walls,order);adjacent.Collect(initiator);
         Check(current.Encounter().Names()==std::vector<std::string>({current.Label(),group.At(0).Label()}));
         Check(current.Encounter().Records().size()==source_record.values.size()+peer.values.size());
+        // Encounter target was retained before switching leaders. Native group
+        // collection reads that retained Player, not the newly controlled one.
+        current.State().words[0x718/4]=current.State().words[0x714/4];current.State().words[0x728/4]=current.State().words[0x724/4];
+        players.EnterScene(world_name,scene,1);controller.SelectActor(1,1);
+        Check(player_view->ControlledActor().address==MonsterPlayerView::Token(1));
+        Check(current.State().words[0x6e4/4]==MonsterPlayerView::Token(0));
+        adjacent.Collect(initiator);
+        Check(current.Encounter().Names()==std::vector<std::string>({current.Label(),group.At(0).Label()}));
+        players.EnterScene(world_name,scene,0);controller.SelectActor(0,1);
         current.State().words[0x718/4]=current.State().words[0x714/4];current.State().words[0x728/4]=current.State().words[0x724/4];
         auto distant=actors.MotionTransform(current.Handle()).position;distant[0]+=std::bit_cast<float>(source_record.fields[3])+1000.f;actors.SetMotionPosition(group.At(0).Handle(),distant);
         adjacent.Collect(initiator);Check(current.Encounter().Names()==std::vector<std::string>{current.Label()});current.Encounter().Close();
@@ -815,7 +824,8 @@ void PursuitFailures(){
     fail_reset=true;Reject([&]{(void)paths.EnterReturn(0);});Check(resets==2 && paths.Failed() && state.words[0x6e0/4]==2);motion.Stop();
 }
 void PursuitFrames(bool immediate_stop_return=false){
-    Fixture f;const auto h=f.actors.Handle(0);Check(f.actors.SelectAction(h,"Z01"));MonsterBehaviorManagerState state{};
+    Fixture f;const auto h=f.actors.Handle(0);MonsterBehaviorManagerState state{};
+    if(immediate_stop_return)Check(f.actors.SelectAction(h,"Z01"));
     state.words[5]=1;state.words[0x1f0/4]=1;state.words[0x654/4]=0x50000;state.words[0x6d0/4]=0x60000;state.words[0x6f8/4]=std::bit_cast<std::uint32_t>(.1f);
     const auto initial=f.actors.MotionTransform(h).position;
     for(unsigned a=0;a<3;++a){state.words[43+a]=std::bit_cast<std::uint32_t>(initial[a]);state.words[56+a]=state.words[43+a];state.words[46+a]=std::bit_cast<std::uint32_t>(1.f);}
@@ -846,6 +856,14 @@ void PursuitFrames(bool immediate_stop_return=false){
     std::array<MonsterPursuitFrame*,2> duplicate{&frame,&frame};Reject([&]{scheduler.Advance(0,1,duplicate);});
     Reject([&]{scheduler.Advance(-1,1,frames);});Check(!scheduler.Failed());
     const auto tick=[&](float dt){scheduler.Advance(dt,1,frames);};
+    // An initial wait runs motion but no task can choose an animation.
+    state.words[0x730/4]=1;
+    state.words[0x734/4]=std::bit_cast<std::uint32_t>(1.f);
+    tick(.125f);
+    Check(f.actors.Action(h)==(immediate_stop_return?"Z01":"C01"));
+    tick(.125f);
+    Check(f.actors.AnimationTime(h)==.25f);
+    state.words[0x730/4]=state.words[0x734/4]=state.words[0x738/4]=0;
     Reject([&]{frame.SetPursuitStopped(true,-1);});Check(!frame.Failed());
     frame.SetPursuitStopped(true,0);Check(state.words[0x704/4]==1 && state.words[0x6e0/4]==0);
     frame.SetPursuitStopped(false,0);Check(state.words[0x704/4]==0);

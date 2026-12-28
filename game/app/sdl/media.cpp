@@ -20,7 +20,7 @@ Media::Media(ChapterHost& host,std::string audio_backend):host_(host),audio_back
 #if SDL_MIXER_VERSION_ATLEAST(2,6,0) || defined(__SWITCH__)
         bound_media_services_->BindMusicStopTransport(this,[this]{
             return audio_ ? audio_->CaptureFieldMusic() : MusicBookmark{};
-        },SDL_MIXER_VERSION_ATLEAST(2,6,0));
+        });
 #endif
     }
 }
@@ -73,7 +73,7 @@ void Media::StartMovie(std::string_view name){
         if(audio_)audio_->MuteForMovie(true);
         const bool direct=info->codec==1 && !info->encryption;
         std::vector<std::uint8_t> bytes;
-#if !defined(__ANDROID__) && !defined(PAL4_IOS)
+#if !defined(__ANDROID__) && !defined(PAL4_IOS) && !defined(__SWITCH__)
         if(!direct)bytes=package.Read(member,512u*1024u*1024u);
 #endif
         movie_=OpenMoviePlayer(packagePath,member,direct,std::move(bytes),audio_backend_);
@@ -88,41 +88,8 @@ void Media::StartMovie(std::string_view name){
     }
     throw std::runtime_error("original movie member is missing from VideoA and VideoB: "+std::string(name));
 }
-std::vector<std::uint8_t> Media::ReadMusic(const std::string& member){
-    const auto path=ResolveOriginalPath(host_.game_data+"/Music/"+member.substr(0,member.size()-4)+".smp");
-    std::error_code ec;
-    const auto modified=std::filesystem::last_write_time(path,ec);
-    const auto fileSize=ec?0:std::filesystem::file_size(path,ec);
-    if(!ec){
-        for(auto it=tracks_.begin();it!=tracks_.end();++it){
-            if(it->archive!=path || it->member!=member)continue;
-            if(it->modified!=modified || it->file_size!=fileSize){
-                tracks_.erase(it);
-                break;
-            }
-            tracks_.splice(tracks_.begin(),tracks_,it);
-            return tracks_.front().bytes;
-        }
-    }
-    std::ifstream input(path,std::ios::binary);
-    if(!input)throw std::runtime_error("original music package is missing");
-    PackageReader package(input);
-    auto bytes=package.Read(member);
-    // Field -> battle -> victory -> field. Bound both size and track count.
-    constexpr std::size_t budget=12u*1024*1024;
-    if(!ec && bytes.size()<=budget){
-        auto used=bytes.size();
-        for(const auto& track:tracks_)used+=track.bytes.size();
-        while(tracks_.size()>=3 || used>budget){
-            used-=tracks_.back().bytes.size();
-            tracks_.pop_back();
-        }
-        tracks_.push_front({path,modified,fileSize,member,bytes});
-    }
-    return bytes;
-}
 void Media::StartMusic(const MediaCommand& command){
-    auto bytes=ReadMusic(command.music.member);
+    auto bytes=music_.Read(host_.game_data,command.music.member);
     if(!audio_)audio_=std::make_unique<Audio>(MakeAudioBindings(host_));
     audio_->PlayMusic(std::move(bytes),command.music,command.id);
 }

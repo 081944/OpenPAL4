@@ -14,7 +14,7 @@ import java.util.ArrayList;
 // Each circle is a separate sibling of SDL's surface. Android can split the
 // pointers, so holding an action does not swallow a subsequent stick contact.
 final class VirtualPadOverlay {
-    private static final int COMBO = 4, SELECTOR = 5; // AndroidVirtualPad::Page
+    private static final int COMBO = 4, SELECTOR = 5; // MobileVirtualPad::Page
     interface Input { void send(int generation, String action, boolean down); }
     private final VirtualPadLayout layout;
     private final FrameLayout parent;

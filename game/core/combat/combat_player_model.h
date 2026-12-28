@@ -18,8 +18,8 @@ class IPlayerCacheActivation;
 // player. It is not a registered Combat actor or the complete 336-byte image.
 class CombatPlayerModel final {
 public:
-    // The event receiver must outlive this owner. Until live garb updates are
-    // supported, the requested model must match the Scene-owned Role record.
+    // The event receiver must outlive this owner. The requested model for this
+    // battle must match the Scene-owned Role record at creation.
     CombatPlayerModel(const PlayerSlot& player, std::span<const EquipmentInstance> inventory, std::string requested_model,
                       ICombatLiveStatEvents& events);
     ~CombatPlayerModel();

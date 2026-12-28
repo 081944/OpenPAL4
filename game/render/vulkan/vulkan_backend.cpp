@@ -1,3 +1,4 @@
+#include "vulkan_render_device.h"
 #include "vulkan_backend.h"
 #include "environment_culling.h"
 #include "atomic_submission.h"
@@ -72,7 +73,7 @@ public:
     void drawEffectClump(portable::ActorRenderer& actor) override {
         // The effect model is a solid shell. Drawing both windings during
         // a fade blends the rear surface through the front one.
-        const auto size=host_.extent();
+        const auto size=ActiveExtent(*device_);
         AtomicSubmission::EffectViewport viewport(submission_,size.width,size.height);
         ScopedAtomicLightmap material(nullptr,{1,1,1,1},-1.f,-1,2);
         actor.Render();

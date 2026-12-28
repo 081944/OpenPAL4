@@ -32,6 +32,7 @@ struct LaunchOptions {
     std::filesystem::path test_taiping_waypoints;
     bool test_taiping_near_transitions{};
     int width{},height{},samples=0;
+    std::optional<std::uint32_t> renderScalePercent; // launch override only
     int load_slot=-1;
     bool background_save{},continue_background{};
     int test_system_save_slot=-1;

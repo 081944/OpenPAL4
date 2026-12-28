@@ -1051,7 +1051,7 @@ void StartActualM01Request(const std::filesystem::path& game_data,
     std::array<CombatRoster::PlayerBinding, 4> bindings{};
     for (std::size_t i = 0; i < players.Slots().size(); ++i) {
         if (!players.Slots()[i].inventory_enabled) continue;
-        bindings[i] = {players.Slots()[i].role.Text("RA_MODEL"),
+        bindings[i] = {
 #if defined(PAL4_COMBAT_UI_STAGE_TEST) || defined(PAL4_COMBAT_END_HOST_TEST)
                        &player_state_events.Receiver(static_cast<std::uint32_t>(i),stats),
 #else

@@ -42,6 +42,17 @@ class PortFilters(unittest.TestCase):
         for port in ("android", *self.apple):
             self.assertEqual(self.targets(f"launcher/versions/{port}-code.txt"), {port})
 
+    def test_platform_icons(self):
+        for port, icon in {
+            "windows": "assets/branding/openpal4-source.ico",
+            "linux": "assets/branding/openpal4.png",
+            "switch": "assets/branding/openpal4.jpg",
+            "ios": "assets/branding/openpal4-ios.png",
+            "macos": "assets/branding/openpal4.icns",
+            "android": "launcher/ports/android/res/drawable-xxxhdpi/ic_launcher_foreground.png",
+        }.items():
+            self.assertEqual(self.targets(icon), {port}, icon)
+
     def test_apple_changes(self):
         for path in ("game/ports/apple/apple_reports.mm", "launcher/ports/apple/apple_update.mm", ".github/workflows/apple.yml"):
             self.assertEqual(self.targets(path), set(self.apple))

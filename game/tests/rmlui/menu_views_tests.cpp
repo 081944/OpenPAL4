@@ -1,4 +1,5 @@
 #include "ui/rmlui/views/menu_views.h"
+#include "ui/rmlui/views/poetry_view.h"
 #include "ui/rmlui/views/viewport.h"
 #include "ui/rmlui/views/session.h"
 #include "../../ui/rmlui/views/frame_skin_layers.h"
@@ -56,6 +57,31 @@ struct Fixture {
         loading<<head<<"<div style=\"width:800dp;height:600dp;\"><div style=\"width:298dp;height:24dp;\"><div data-name=\"ImgMask\" style=\"left:20dp;top:5dp;width:258dp;height:12dp;\"></div></div><div data-name=\"ImgPoser\" style=\"left:241dp;top:460dp;width:85dp;height:85dp;\"></div></div></div></body></rml>";
     }
 };
+void CheckPoetryWithoutSequences(Rml::Context& context,const fs::path& fixture){
+    // Deliberately omit sprites.txt, sequences.txt and their frame files.
+    const auto root=fixture/"poetry";
+    fs::create_directories(root/"layouts");
+    std::ofstream page(root/"layouts/PoetryWindow1.rml");
+    page<<"<rml><head></head><body><div id='canvas' data-name='Root'>";
+    for(int i=1;i<=28;++i)
+        page<<"<div data-name='No"<<(i<10?"0":"")<<i<<"'></div>";
+    page<<"</div></body></rml>";
+    page.close();
+    Require(bool(page),"cannot write poetry layout");
+    const auto before=context.GetNumDocuments();
+    auto view=pal4::rmlui::CreatePoetryView(context,root.generic_string(),1);
+    view->SetEnabled(true);
+    Require(view->Snapshot().document_open && !view->Snapshot().presented &&
+            context.GetNumDocuments()==before+1 && !context.GetDocument(before)->IsVisible(),
+            "preparing poetry must not present a document");
+    view->SetPresented(true);
+    view->SetLetterAlpha(0,0.25f);
+    view->SetLetterAlpha(27,0.75f);
+    view->Draw(0);
+    Require(view->LetterAlpha(0)==0.25f && view->LetterAlpha(27)==0.75f,"poetry opacity");
+    view->SetPresented(false);
+    Require(context.GetNumDocuments()==before,"poetry document not released");
+}
 void CheckFrameReplacement(Rml::Context& context){
     auto* document=context.CreateDocument();Require(document!=nullptr,"frame replacement document missing");
     document->SetInnerRML("<div id='frame'><img/><div class='frame'><img class='frame-image'/></div><span class='content'>keep</span><div id='control'><img/></div></div>");
@@ -342,6 +368,7 @@ int main(int argc,char** argv){
         Rml::SetSystemInterface(&system);Rml::SetRenderInterface(&renderer);
         Require(Rml::Initialise(),"RmlUi initialization failed");initialized=true;
         auto* context=Rml::CreateContext("menu-contract",{800,600});Require(context!=nullptr,"context creation failed");
+        if(argc==1)CheckPoetryWithoutSequences(*context,fixture.path);
         Run(*context,root,renderer);Rml::RemoveContext("menu-contract");Rml::Shutdown();initialized=false;
         std::cout<<"PASS menu input/action timing, cancel/retry, disabled, suspend/reopen, resize, LoadingWindow geometry, return, document release\n";
         return 0;

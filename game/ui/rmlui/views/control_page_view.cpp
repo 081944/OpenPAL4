@@ -1,4 +1,6 @@
 #include "original_font_source.h"
+#include "ui/rmlui/host/context_geometry.h"
+#include "movement_hud_document.h"
 #include "ui/rmlui/mobile_ui.h"
 #include "ui/rmlui/views/viewport.h"
 #include "ui/rmlui/views/control_page_view.h"
@@ -56,6 +58,7 @@ void UpgradeViewport(Rml::ElementDocument& document,bool smith){
 std::string Colour(std::uint32_t c){char value[10]{};std::snprintf(value,sizeof(value),"#%08x",(c<<8)|(c>>24));return value;}
 class ControlPage final:public portable::ControlPageView,public std::enable_shared_from_this<ControlPage> {
     Rml::Context& context_;std::string root_,layout_;
+    detail::MovementHudDocument hud_;
     // RmlUi geometry getters update renderer layout caches, even for snapshots.
     mutable Session session_;portable::UiReader reader_;portable::DialogAssets assets_;
     std::function<void(const portable::ControlQuantityEvent&)> quantity_input_;
@@ -213,10 +216,32 @@ class ControlPage final:public portable::ControlPageView,public std::enable_shar
             }visit(node->FirstChildElement("Window"));
         }};visit(xml.RootElement()->FirstChildElement("Window"));
     }
-    void Image(const std::string& name,const char* state,const std::string& uri){auto& e=E(name);auto* image=e.QuerySelector(std::string(".")+state);
+    bool CombatIcon(const Rml::String& state)const{return layout_=="CombatMainWindow" && state=="normal";}
+    Rml::Element* ImageLayer(Rml::Element& e,const Rml::String& state)const{
+        // QuerySelector walks non-text children depth first. Only take the
+        // first candidate; a wrapper or different layer needs the full query.
+        if(CombatIcon(state))for(int i=0;i<e.GetNumChildren();++i){
+            auto* child=e.GetChild(i);
+            if(child->GetTagName()=="#text")continue;
+            if(child->IsClassSet(state))return child;
+            break;
+        }
+        return e.QuerySelector("."+state);
+    }
+    void Image(const std::string& name,const Rml::String& state,const std::string& uri){auto& e=E(name);
         if(detail::LayoutOwns(e,"image"))return;
+        auto* image=ImageLayer(e,state);
         if(!image){auto created=session_.Document("controls").CreateElement("img");created->SetClassNames(std::string("sprite ")+state);image=e.InsertBefore(std::move(created),std::string_view(state)=="background"?e.GetFirstChild():e.QuerySelector(".content"));}
-        if(uri.empty())image->SetProperty("display","none");else{image->SetAttribute("src",uri);image->RemoveProperty("display");}
+        if(uri.empty()){image->SetProperty("display","none");return;}
+        // The rail refreshes both image and position every tick. Rml marks
+        // even an identical src dirty. Compare the actual node, not the page
+        // snapshot: skins, sequence updates and document replacement can
+        // change it independently. Always restore display after a hidden icon.
+        const auto* src=CombatIcon(state) && image->GetTagName()=="img" && !image->HasAttribute("sprite")
+            ? image->GetAttribute("src") : nullptr;
+        if(!src || src->GetType()!=Rml::Variant::STRING || src->GetReference<Rml::String>()!=uri)
+            image->SetAttribute("src",uri);
+        image->RemoveProperty("display");
     }
     void PrepareRich(const std::string& name,const portable::PageControl& c){
         auto p=panels_.at(name);if(c.size){auto& element=E(name);p.text_rect[2]=p.text_rect[0]+(detail::LayoutOwns(element,"width")?Pixels(element,"width"):(*c.size)[0]);p.text_rect[3]=p.text_rect[1]+(detail::LayoutOwns(element,"height")?Pixels(element,"height"):(*c.size)[1]);}
@@ -243,7 +268,7 @@ class ControlPage final:public portable::ControlPageView,public std::enable_shar
     void FormatImage(const std::string& name,const portable::PageControl& c){
         if(detail::LayoutOwns(E(name),"image"))return;
         const auto found=image_formats_.find(name);if(found==image_formats_.end()&&!c.image_format)return;
-        auto& e=E(name);auto* image=e.QuerySelector(".normal");if(!image)return;
+        auto& e=E(name);auto* image=ImageLayer(e,"normal");if(!image)return;
         const auto f=found==image_formats_.end()?ImageFormat{}:found->second;const auto natural=c.image_size.value_or(f.natural);
         const auto formatting=c.image_format.value_or(std::array{f.horizontal,f.vertical});
         const auto axis=[&](unsigned format,float natural,float extent,const char* position,const char* size){
@@ -419,7 +444,65 @@ public:
     void SetClipped(std::string_view n,bool v)override{auto& c=state_.controls[std::string(n)];c.clipped=v;if(state_.document_open)Apply(std::string(n),c);}
     void SetTextWrapping(std::string_view n,bool v)override{auto& c=state_.controls[std::string(n)];c.text_wrapping=v;if(state_.document_open&&rich_.contains(std::string(n)))PrepareRich(std::string(n),c);}
     std::array<float,2> TextExtent(std::string_view n)override{Open();const auto name=std::string(n);if(!rich_.contains(name))throw std::invalid_argument("text extent requires source rich text control");PrepareRich(name,state_.controls[name]);return rich_.at(name)->TextExtent();}
-    void SetPresented(bool v)override{const auto keep=weak_from_this().lock();PointerCancel();++choice_revision_;if(v){if(activated_)activated_();Open();state_.presented=true;session_.SetPageVisible("controls",true);session_.Document("controls").PullToFront();}else{state_.presented=false;rich_.clear();lists_.clear();for(auto& [name,p]:precise_)for(auto& mask:p.masks)mask.reset();if(state_.document_open){session_.Close("controls");context_.Update();state_.document_open=false;}}}
+    void SetPresented(bool visible) override {
+        const auto keep=weak_from_this().lock();
+        PointerCancel();
+        ++choice_revision_;
+        if(!visible || (hud_.suspended && hud_.size!=context_.GetDimensions())){
+            state_.presented=false;
+            hud_={};
+            rich_.clear();lists_.clear();
+            for(auto& [name,p]:precise_)for(auto& mask:p.masks)mask.reset();
+            if(state_.document_open){
+                session_.Close("controls");context_.Update();state_.document_open=false;
+            }
+            if(!visible)return;
+        }
+        if(activated_)activated_();
+        if(hud_.suspended){
+            session_.DrainEvents();
+            session_.Resize(hud_.size.x,hud_.size.y);
+            if(!hud_.initialHint.empty())session_.SetImage("controls","ImgJumpHint",hud_.initialHint);
+            hud_.suspended=false;
+        }else{
+            const bool capture=!state_.document_open && layout_=="portrait";
+            Open();
+            if(capture)hud_.Capture(session_.Document("controls"));
+        }
+        state_.presented=true;
+        session_.SetPageVisible("controls",true);
+        session_.Document("controls").PullToFront();
+    }
+    void HideMovementHud(bool temporary){
+        if(!state_.presented){
+            if(hud_.suspended && !temporary)SetPresented(false);
+            return;
+        }
+        if(!temporary || (layout_!="portrait" && layout_!="minimap") || activated_ ||
+           !state_.document_open || !lists_.empty() || !rich_.empty() ||
+           !hud_.Reusable(session_.Document("controls"))){
+            SetPresented(false);
+            return;
+        }
+        const auto keep=weak_from_this().lock();
+        PointerCancel();
+        ++choice_revision_;
+        if(!state_.document_open || !state_.presented)return;
+        for(auto& [name,p]:precise_){
+            for(auto& mask:p.masks)mask.reset();
+            const auto it=state_.controls.find(name);
+            if(it!=state_.controls.end() && it->second.blocks_pointer)
+                E(name).SetProperty("pointer-events",*it->second.blocks_pointer?"auto":"none");
+            else E(name).RemoveProperty("pointer-events");
+        }
+        state_.presented=false;
+        hud_.size=context_.GetDimensions();
+        session_.SetPageVisible("controls",false);
+        context_.Update();
+        session_.DrainEvents();
+        hud_.suspended=true;
+    }
+    // [PAL4_OHOS 启用] 保留已加载的 RML 文档与 PNG 贴图，仅切换可见性，避免冷启动重复解码。
     void SetHidden(bool hidden)override{
         const auto keep=weak_from_this().lock();
         if(hidden){
@@ -545,7 +628,7 @@ public:
     void ScrollListRow(std::string_view n,unsigned row,bool top)override{Open();lists_.at(std::string(n))->ScrollRow(row,top);}
     void SetFileImage(std::string_view n,std::optional<std::string> path)override{if(!path){SetImage(n,{});return;}auto bytes=assets_.Read(*path);lodepng::State png;unsigned w{},h{};if(lodepng_inspect(&w,&h,&png,bytes.data(),bytes.size())||!w||!h||w>4096||h>4096)throw std::runtime_error("source control PNG dimensions");SetImage(n,portable::UiImage{*path,0,0,int(w),int(h),float(w),float(h)});}
     void Update(float elapsed)override{if(!std::isfinite(elapsed)||elapsed<0)throw std::invalid_argument("control page time");if(!Presented())return;const auto s=context_.GetDimensions();session_.Resize(s.x,s.y);session_.AdvanceTime(elapsed);const auto lists=lists_;for(const auto& [name,list]:lists){if(!Presented())return;list->Update(elapsed);if(!Presented())return;list->Build();}context_.Update();}
-    void Draw(float elapsed)override{if(Presented()){Update(elapsed);context_.Render();}}
+    void Draw(float elapsed)override{if(Presented()){Update(elapsed);RenderUiContext(context_);}}
     void PointerMove(float x,float y)override{if(!Presented())return;if(!std::isfinite(x)||!std::isfinite(y))throw std::invalid_argument("control page pointer");x_=x;y_=y;
         if(frame_input_.Active()){
             const auto name=frame_input_.Name();if(!GestureAvailable(name)){PointerCancel();return;}
@@ -621,6 +704,9 @@ public:
 };
 }
 std::shared_ptr<portable::ControlPageView> CreateControlPageView(Rml::Context& c,std::string root,portable::UiReader reader,std::string layout,std::function<void()> activated,RootSizing sizing){return std::make_shared<ControlPage>(c,std::move(root),std::move(reader),std::move(layout),std::move(activated),sizing);}
+void HideMovementHudControl(portable::ControlPageView& view,bool temporary){
+    dynamic_cast<ControlPage&>(view).HideMovementHud(temporary);
+}
 void SetControlPageRootTopDocked(portable::ControlPageView& view,bool top){
     dynamic_cast<ControlPage&>(view).SetRootTopDocked(top);
 }

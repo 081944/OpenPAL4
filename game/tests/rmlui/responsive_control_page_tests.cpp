@@ -142,7 +142,40 @@ void Run(Rml::Context& context,const Fixture& fixture){
     view->SetPresented(true);context.Update();
     Check(context.GetDocument(0)->QuerySelector("[data-variant='1']")->IsVisible(),"reopen lost authored variant");
     checkLevel(-1,0,false,1);
-    view->SetPresented(false);
+    pal4::rmlui::HideMovementHudControl(*view,true);
+    Check(!view->Snapshot().document_open,"non-HUD layout was retained");
+    std::filesystem::copy_file(fixture.path/"layouts/Test.rml",fixture.path/"layouts/minimap.rml");
+    auto hud=pal4::rmlui::CreateControlPageView(context,fixture.path.generic_string(),
+        [&](std::string_view member){
+            Check(member=="layouts/minimap.xml","unexpected HUD member");
+            return reader("layouts/Test.xml");
+        },"minimap",{},pal4::rmlui::RootSizing::source_maximum);
+    unsigned clicks=0;
+    hud->BindInput([&](const auto& event){
+        if(event.kind==pal4::portable::ControlPointerEvent::Kind::activate)++clicks;
+    });
+    hud->SetPresented(true);hud->Update(0);
+    auto* doc=context.GetDocument(0);
+    hud->PointerMove(752,30);hud->PointerDown();
+    pal4::rmlui::HideMovementHudControl(*hud,true);
+    Check(!hud->Presented() && hud->Snapshot().document_open && !doc->IsVisible(),"temporary HUD suspension");
+    hud->PointerUp();
+    hud->SetPresented(true);hud->Update(0);
+    Check(!clicks && context.GetNumDocuments()==1 && doc==context.GetDocument(0),"stale gesture or HUD recreated");
+    hud->PointerMove(752,30);hud->PointerDown();hud->PointerUp();
+    Check(clicks==1,"resumed HUD input lost or duplicated");
+    doc->SetAttribute("data-reuse-test",1);
+    pal4::rmlui::HideMovementHudControl(*hud,true);
+    context.SetDimensions({1280,720});hud->SetPresented(true);hud->Update(0);
+    Check(!context.GetDocument(0)->HasAttribute("data-reuse-test"),"stale HUD after viewport change");
+    context.GetDocument(0)->SetAttribute("data-hover-sequence",Rml::String("unsupported"));
+    pal4::rmlui::HideMovementHudControl(*hud,true);
+    Check(!hud->Snapshot().document_open,"animated HUD should reopen");
+    hud->SetPresented(true);
+    pal4::rmlui::HideMovementHudControl(*hud,true);
+    pal4::rmlui::HideMovementHudControl(*hud,false);
+    Check(!hud->Snapshot().document_open && context.GetNumDocuments()==0,"suspended HUD leaked");
+    context.SetDimensions({800,600});
 }
 }
 namespace {

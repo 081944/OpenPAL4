@@ -1,4 +1,5 @@
 #include "paint.h"
+#include "lan_page.h"
 #include "jobs.h"
 #include "launcher/ui/theme_icon.h"
 #include <gdiplus.h>
@@ -79,7 +80,7 @@ void Icon(gd::Graphics &g, Action id, unsigned ink) {
             g.DrawEllipse(&pen, x - 5, y - 5, 10, 10);
             g.DrawLine(&pen, x + 5, y, 45, y);
         }
-    } else if (id == Browse) {
+    } else if (id == Data) {
         gd::Point folder[]{{3, 40}, {3, 8}, {18, 8}, {23, 14}, {42, 14}, {42, 21}, {45, 21}, {40, 40}};
         g.DrawPolygon(&pen, folder, 8);
         g.DrawLine(&pen, 4, 39, 9, 21);
@@ -92,6 +93,12 @@ void Icon(gd::Graphics &g, Action id, unsigned ink) {
         g.DrawLines(&pen, tray, 4);
     }
 }
+const ui::HomeItem *HomeEntry(Action id) {
+    for (const auto &item : ui::homeItems)
+        if (HomeCommand(item.action) == id)
+            return &item;
+    return nullptr;
+}
 } // namespace
 
 PaintSession::PaintSession() {
@@ -102,10 +109,8 @@ PaintSession::PaintSession() {
 PaintSession::~PaintSession() { gd::GdiplusShutdown(token); }
 
 ui::Rect Bounds(Action id) {
-    if (id >= Play && id <= Import)
-        return ui::card(id - Play);
-    if (id >= About && id <= Exit)
-        return ui::footer(id - About);
+    if (const auto *item = HomeEntry(id))
+        return item->box;
     switch (id) {
     case Version:
         return ui::versionBox;
@@ -117,26 +122,24 @@ ui::Rect Bounds(Action id) {
         return ui::crashBox;
     case Github:
         return {72, 608, 218, 76};
-    case Gitee:
+    case Cnb:
         return {306, 608, 218, 76};
     case QQ:
         return {540, 608, 284, 76};
     case Back:
-        return ui::footer(2);
+        return ui::homeItem(ui::HomeAction::Exit).box;
     case Download:
-        return ui::footer(0);
+        return ui::homeItem(ui::HomeAction::About).box;
     default:
         return {};
     }
 }
 std::wstring Label(Action id, const View &view) {
-    if (id >= Play && id <= Import)
-        return Wide(ui::cardTitle(id - Play, true));
-    if (id >= About && id <= Exit)
-        return Wide(ui::footerLabels[id - About]);
+    if (const auto *item = HomeEntry(id))
+        return Wide(item->title);
     switch (id) {
     case Version:
-        return view.version;
+        return view.versions[0] + L"\r\n" + view.versions[1];
     case Theme:
         return Wide(ui::themeLabel(view.theme));
     case Update:
@@ -145,8 +148,8 @@ std::wstring Label(Action id, const View &view) {
         return view.report;
     case Github:
         return L"GitHub ↗";
-    case Gitee:
-        return L"Gitee ↗";
+    case Cnb:
+        return L"CNB ↗";
     case QQ:
         return L"复制 QQ 群号 " + Wide(ui::qq);
     case Back:
@@ -174,7 +177,92 @@ static void DrawProgress(gd::Graphics &g, const View &view) {
          progressLabel, 22, palette.accent, false, gd::StringAlignmentFar);
 }
 
-static void RenderBackground(HDC dc, const View &view, int x, int y, bool progressOnly) {
+static void DrawLan(gd::Graphics &g, const ui::Palette &p, const LanDisplay &d) {
+    const auto center = gd::StringAlignmentCenter;
+    if (!d.code.empty()) {
+        Box(g, {174, 149, 932, 442}, p.panel, p.border, 24);
+        Text(g, L"确认配对", {194, 178, 892, 45}, 31, p.text, true, center);
+        Text(g, d.name, {224, 235, 832, 38}, 23, p.accent, true, center);
+        for (int i = 0; i < 6 && i < int(d.code.size()); ++i) {
+            const ui::Rect digit{347 + i * 96 + (i >= 3 ? 24 : 0), 294, 82, 96};
+            Box(g, digit, p.background, p.border, 14);
+            Text(g, d.code.substr(i, 1), digit, 48, p.text, true, center);
+        }
+        Text(g, L"请核对另一台设备的六位号码。号码相同且信任对方时，在两台设备上分别确认。",
+             {188, 407, 904, 50}, 20, p.muted, false, center);
+        return;
+    }
+    Text(g, L"局域网共享", {72, 138, 340, 50}, 30, p.text, true);
+    Text(g, L"本机    " + d.local, {415, 141, 790, 46}, 20, p.muted, false, gd::StringAlignmentFar);
+    Box(g, {72, 201, 396, 274}, p.panel, p.border);
+    Box(g, {486, 201, 722, 274}, p.panel, p.border);
+    Text(g, L"本机设置", {100, 213, 210, 36}, 21, p.accent, true);
+    Text(g, L"附近设备", {512, 213, 260, 36}, 21, p.accent, true);
+    Text(g, d.enabled ? L"已发现 " + std::to_wstring(d.count) + L" 台" : L"共享已关闭", {838, 213, 344, 36},
+         18, p.muted, false, gd::StringAlignmentFar);
+    Box(g, {508, 256, 473, 52}, p.panel, p.border, 10);
+    Box(g, {72, 490, 1136, 104}, p.panel, p.border);
+    const int width = d.busy ? 875 : 1080;
+    Text(g, d.status, {100, 502, width, 37}, 21, d.failed ? p.warning : p.text, true);
+    if (d.percent >= 0) {
+        gd::SolidBrush track(Color(p.border)), fill(Color(p.accent));
+        g.FillRectangle(&track, 100, 556, 770, 9);
+        if (d.percent)
+            g.FillRectangle(&fill, 100, 556, 770 * d.percent / 100, 9);
+        Text(g, std::to_wstring(d.percent) + L"%", {881, 543, 90, 34}, 21, p.accent, true, center);
+    } else {
+        Text(g, L"游戏数据    " + d.destination, {100, 542, width, 34}, 18, p.muted, false,
+             gd::StringAlignmentNear, true);
+    }
+    Text(g, L"自动同步仅在双方都停留于启动器时运行。", {75, 615, 740, 54}, 19, p.muted);
+}
+
+void PaintLanControl(const DRAWITEMSTRUCT &item, const View &view, const LanDisplay &d, bool hover) {
+    using L = LanPage;
+    const auto &p = view.Colors();
+    const auto id = item.CtlID;
+    const bool toggle = id <= L::Automatic;
+    const bool on = id == L::Enabled ? d.enabled : id == L::Share ? d.share : d.automatic;
+    const bool primary = id == L::Accept || (id == L::Discover && !d.count) || (id == L::Pair && d.count) ||
+                         (id == L::Sync && d.paired);
+    const bool disabled = (item.itemState & ODS_DISABLED) != 0;
+    const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+    const bool hot = !disabled && (hover || pressed || (item.itemState & ODS_FOCUS));
+    const unsigned fill = hot                    ? (pressed ? p.pressed : p.hover)
+                          : primary && !disabled ? p.primary
+                                                 : p.background;
+    const unsigned ink = disabled                             ? p.muted
+                         : hot                                ? p.onHover
+                         : primary                            ? p.onPrimary
+                         : id == L::Forget || id == L::Cancel ? p.warning
+                                                              : p.text;
+    const ui::Rect b{0, 0, int(item.rcItem.right / view.scale + .5f),
+                     int(item.rcItem.bottom / view.scale + .5f)};
+    wchar_t label[64]{};
+    GetWindowTextW(item.hwndItem, label, 64);
+    Buffered(item.hDC, item.rcItem, [&](HDC dc, int, int) {
+        gd::Graphics g(dc);
+        g.ScaleTransform(view.scale, view.scale);
+        g.SetSmoothingMode(gd::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(gd::TextRenderingHintClearTypeGridFit);
+        g.Clear(Color(p.panel));
+        Box(g, b, fill, hot ? p.accent : primary && !disabled ? p.primary : p.border, 12);
+        if (!toggle) {
+            Text(g, label, b, 20, ink, primary, gd::StringAlignmentCenter);
+            return;
+        }
+        const std::wstring title(label);
+        Text(g, title.substr(0, title.find(L'：')), {18, 0, b.w - 106, b.h}, 20, ink, true);
+        const int x = b.w - 76, y = b.h / 2 - 15;
+        const unsigned track = disabled ? p.border : hot ? p.onHover : on ? p.primary : p.border;
+        Box(g, {x, y, 58, 30}, track, track, 13);
+        gd::SolidBrush thumb(Color(hot ? p.hover : on && !disabled ? p.onPrimary : p.panel));
+        g.FillEllipse(&thumb, x + (on ? 32 : 6), y + 5, 20, 20);
+    });
+}
+
+static void RenderBackground(HDC dc, const View &view, int x, int y, bool progressOnly,
+                             const LanDisplay *sharing) {
     const auto &palette = view.Colors();
     gd::Graphics g(dc);
     g.TranslateTransform(float(-x), float(-y));
@@ -189,9 +277,12 @@ static void RenderBackground(HDC dc, const View &view, int x, int y, bool progre
     g.Clear(Color(palette.background));
     Text(g, Wide(ui::title), ui::titleBox, 43, palette.text, true);
     Text(g, Wide(ui::disclaimer), ui::disclaimerBox, 21, palette.muted);
-    if (view.page == Page::Home) {
+    if (view.page == Page::Lan && sharing) {
+        DrawLan(g,palette,*sharing);
+    } else if (view.page == Page::Home) {
         auto r = ui::statusBox;
-        Text(g, view.status, {r.x, r.y, r.w, 36}, 22, view.ready ? palette.accent : palette.warning, true);
+        Text(g, view.checking ? L"正在检查更新…" : view.status, {r.x, r.y, r.w, 36}, 22,
+             view.checking || view.ready ? palette.accent : palette.warning, true);
         Text(g, view.path, {r.x, r.y + 36, r.w, 32}, 19, palette.muted, false, gd::StringAlignmentNear, true);
         if (view.uploaded)
             Text(g, view.report, ui::crashBox, 22, palette.accent, false, gd::StringAlignmentCenter);
@@ -203,11 +294,11 @@ static void RenderBackground(HDC dc, const View &view, int x, int y, bool progre
     }
 }
 
-void PaintBackground(HDC dc, const View &view, const RECT &dirty) {
+void PaintBackground(HDC dc, const View &view, const RECT &dirty, const LanDisplay *sharing) {
     const auto progress = ProgressBounds(view);
     const bool progressOnly = view.page == Page::Update && view.percent >= 0 && EqualRect(&dirty, &progress);
     Buffered(dc, dirty, [&](HDC buffer, int x, int y) {
-        RenderBackground(buffer, view, x, y, progressOnly);
+        RenderBackground(buffer, view, x, y, progressOnly, sharing);
     });
 }
 
@@ -223,7 +314,10 @@ static void RenderButton(HDC dc, const View &view, Action id, unsigned state, bo
     const bool hot = hover || (state & ODS_FOCUS);
     const auto label = Label(id, view);
     if (id == Version) {
-        Text(g, label, box, 23, hot ? palette.accent : palette.muted, false, gd::StringAlignmentFar);
+        const int split = box.h / 2;
+        const auto ink = hot ? palette.accent : palette.muted;
+        Text(g, view.versions[0], {0, 0, box.w, split}, 19, ink, false, gd::StringAlignmentFar);
+        Text(g, view.versions[1], {0, split, box.w, box.h-split}, 19, ink, false, gd::StringAlignmentFar);
         return;
     }
     const bool primary = id == Play || id == Download || id == Update;
@@ -247,9 +341,9 @@ static void RenderButton(HDC dc, const View &view, Action id, unsigned state, bo
     }
     Box(g, box, fill, border);
     const auto icon = primary || hot || selected ? ink : palette.accent;
-    if (id >= Play && id <= Import) {
-        Text(g, label, {104, 15, 420, 46}, 29, ink, true);
-        Text(g, Wide(ui::cardHint(id - Play, true)), {104, 59, 420, 36}, 20,
+    if (const auto *item = HomeEntry(id); item && !item->footer) {
+        Text(g, label, {104, 15, box.w-136, 46}, 29, ink, true);
+        Text(g, id == Data ? L"选择游戏目录、导入存档或使用局域网共享" : Wide(item->hint), {104, 59, box.w-136, 36}, 20,
              primary || hot || selected ? ink : palette.muted);
         g.TranslateTransform(30, 32);
         Icon(g, id, icon);

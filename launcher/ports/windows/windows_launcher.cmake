@@ -1,3 +1,10 @@
+function(pal4_windows_launcher_lan target)
+    set(port "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    include("${port}/../../core/lan/lan.cmake")
+    pal4_add_lan(${target})
+    target_sources(${target} PRIVATE "${port}/lan_page.cpp")
+endfunction()
+
 function(pal4_embed_windows_installer target)
     set(port "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${port}/install_update.ps1")
@@ -16,6 +23,7 @@ function(pal4_windows_launcher_tests)
         "${port}/../../core/import/data_import.cpp")
     target_include_directories(pal4_windows_launcher_contract PRIVATE "${port}/../../.." "${port}/../../../game")
     pal4_embed_windows_installer(pal4_windows_launcher_contract)
+    pal4_windows_launcher_lan(pal4_windows_launcher_contract)
     target_compile_definitions(pal4_windows_launcher_contract PRIVATE PAL4_CORE_VERSION="test"
         PAL4_BUILD_DAY="test" PAL4_BUILD_REV="test" PAL4_LAUNCHER_VERSION="0.0.0")
     target_link_libraries(pal4_windows_launcher_contract PRIVATE winhttp bcrypt shell32 advapi32 gdiplus

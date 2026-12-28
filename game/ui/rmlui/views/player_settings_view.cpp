@@ -121,12 +121,14 @@ public:
         const bool reopening=open_;const auto old_tab=tab_;Hide();draft_=current;apply_.reset();close_=awaiting_=false;tab_=reopening?old_tab:0;selected_=0;
         const auto size=context_.GetDimensions();session_.Resize(size.x,size.y);session_.Open("player-settings",root_+"layouts/PlayerSettings.rml");open_=true;
         // Installed UI packs may predate the extra graphics controls.
-        // Only desktop layouts with four native display rows need more height.
+        // Include the four native desktop controls or the system-managed notice.
         const auto display_rows=std::count_if(options_.begin(),options_.end(),[](const auto& o){return o.section=="Display";});
-        if(display_owner_==DisplaySettingsOwnership::app && display_rows>2){
+        const auto rows=display_rows+(display_owner_==DisplaySettingsOwnership::app?4:1);
+        if(rows>5){
             if(auto* root=Find("SettingsRoot")){
-                root->SetProperty("top",display_rows>=4?"35dp":"55dp");
-                root->SetProperty("height",display_rows>=4?"530dp":"490dp");
+                const int height=std::min(570,450+40*(int(rows)-6));
+                root->SetProperty("top",std::to_string((600-height)/2)+"dp");
+                root->SetProperty("height",std::to_string(height)+"dp");
             }
         }
         RenderTab();Status("");

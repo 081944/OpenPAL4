@@ -31,14 +31,16 @@ void WaitForActiveScene() {
 class IOSPlayerHost final : public pal4::sdl_game::ApplePlayerHost {
     CMMotionManager *motion_{};
     pal4::sdl_game::CombatTilt tilt_;
+    int tiltAxis_{};
     double started_{};
 public:
     ~IOSPlayerHost() override { StopMotion(); }
 
     bool ForceVirtualPad() const override {
-        return [NSUserDefaults.standardUserDefaults boolForKey:@"ForceVirtualPad"];
+        return pal4::sdl_game::appleSettings.forceVirtualPad;
     }
     void SaveForceVirtualPad(bool enabled) override {
+        pal4::sdl_game::appleSettings.forceVirtualPad = enabled;
         [NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"ForceVirtualPad"];
     }
 
@@ -50,10 +52,16 @@ public:
         }
         // Poll the latest sample on SDL's main thread. Nothing is queued
         // across a target change, modal dialog or background transition.
-        if (!sceneMotion) {
+        // UIKit's landscape-left interface has the home edge on the left;
+        // the device's positive X axis points down in that orientation.
+        const int axis = gameScene.interfaceOrientation == UIInterfaceOrientationLandscapeLeft ? 1 : -1;
+        if (!sceneMotion || tiltAxis_ != axis) {
+            if (sceneMotion) StopMotion();
+            tiltAxis_ = axis;
             if (!motion_) motion_ = [CMMotionManager new];
             sceneMotion = motion_;
-            tilt_ = {};
+            const auto& settings = pal4::sdl_game::appleSettings;
+            tilt_ = {settings.tiltDegrees, settings.reverseTilt};
             started_ = NSProcessInfo.processInfo.systemUptime;
             if (motion_.deviceMotionAvailable) {
                 motion_.deviceMotionUpdateInterval = .02;
@@ -68,11 +76,11 @@ public:
             CMDeviceMotion *sample = motion_.deviceMotion;
             if (!sample || sample.timestamp < started_) return 0;
             const auto q = sample.attitude.quaternion;
-            return tilt_.Rotation(sample.timestamp, q.x, q.y, q.z, q.w);
+            return tilt_.Rotation(sample.timestamp, q.x, q.y, q.z, q.w, axis);
         }
         CMGyroData *sample = motion_.gyroData;
         if (!sample || sample.timestamp < started_) return 0;
-        return tilt_.Gyro(sample.timestamp, sample.rotationRate.z);
+        return tilt_.Gyro(sample.timestamp, axis * sample.rotationRate.x);
     }
 
     fs::path root;
@@ -114,7 +122,23 @@ public:
 
 @implementation PAL4SceneDelegate
 - (void)sceneWillResignActive:(UIScene *)scene {
-    if (scene == gameScene) StopMotion();
+    if (scene != gameScene) return;
+    StopMotion();
+    // Scene-based UIKit apps need not receive UIApplicationDelegate's pause
+    // callbacks. Queue work for the game loop, never serialize reentrantly
+    // from UIKit while a load or render callback may still be on the stack.
+    if (self.window && SDL_WasInit(SDL_INIT_EVENTS)) {
+        SDL_Event event{};
+        event.type = SDL_APP_WILLENTERBACKGROUND;
+        SDL_PushEvent(&event);
+    }
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (scene == gameScene && self.window && SDL_WasInit(SDL_INIT_EVENTS)) {
+        SDL_Event event{};
+        event.type = SDL_APP_DIDENTERFOREGROUND;
+        SDL_PushEvent(&event);
+    }
 }
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
         options:(UISceneConnectionOptions *)options {
@@ -132,6 +156,20 @@ void AttachIosWindow(SDL_Window* window) {
     native.frame = gameScene.coordinateSpace.bounds;
     ((PAL4SceneDelegate *)gameScene.delegate).window = native;
     SDL_ShowWindow(window);
+    // The launcher also accepts portrait. Re-evaluate after the SDL controller
+    // (landscape only) owns the scene, not while the launcher is still visible.
+    if (UIInterfaceOrientationIsPortrait(gameScene.interfaceOrientation)) {
+        if (@available(iOS 16.0, *)) {
+            [native.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+            auto *geometry = [[UIWindowSceneGeometryPreferencesIOS alloc]
+                initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+            [gameScene requestGeometryUpdateWithPreferences:geometry errorHandler:^(NSError *error) {
+                NSLog(@"OpenPAL4 landscape: %@", error.localizedDescription);
+            }];
+        } else {
+            [UIViewController attemptRotationToDeviceOrientation];
+        }
+    }
 }
 
 TouchInsets IosTouchInsets(SDL_Window* window) {

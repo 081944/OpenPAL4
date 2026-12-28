@@ -237,7 +237,7 @@ void SaveImports(const fs::path &temp) {
     Expect(fs::is_directory(dir / "4.dat"), "non-regular slot replaced");
 }
 } // namespace
-int main() try {
+int main(int argc, char **argv) try {
     Expect(Hash("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 empty");
     Expect(Hash(std::string(1000000, 'a')) ==
                "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
@@ -253,10 +253,50 @@ int main() try {
             fs::remove_all(dir, ec);
         }
     } cleanup{temp};
+    if (argc == 2) {
+        // Optional local DataMaker round-trip. Do not touch a real install.
+        const DataLocations install{temp / "packed", temp / "packed/save"};
+        std::ifstream source(argv[1], std::ios::binary);
+        Expect(bool(source), "cannot open local .pal4data");
+        ImportDataPackage(install, source, false);
+        const auto data = install.root / "gamedata";
+        Expect(DataReady(install) && fs::is_regular_file(data / "Music.cpk") &&
+                   fs::is_regular_file(data / "PALSound.cpk") && !fs::exists(data / "Music") &&
+                   !fs::exists(data / "PALSound") && !fs::exists(install.saveDirectory),
+               "DataMaker archive publication");
+        std::cout << "DataMaker -> native importer: packed music and sound, no loose audio, launchable\n";
+    }
     SaveImports(temp);
     const DataLocations target{temp / "PAL4", temp / "profile/save"};
     const auto files = Resources();
     const auto zip = Package(files);
+    {
+        // Legacy sound-only CPKs are still accepted. An ambiguous or forged
+        // second archive must not reach the publication stage.
+        const DataLocations audio{temp / "audio", temp / "audio/save"};
+        auto invalid = files;
+        invalid["gamedata/PALSound/voice.wav"] = "duplicate";
+        Reject(audio, Package(invalid));
+        invalid = files;
+        invalid["gamedata/Music.cpk"] = "not a stock archive";
+        Reject(audio, Package(invalid));
+        invalid.erase("gamedata/Music/a");
+        invalid.erase("gamedata/Music/青鸾峰.mp3");
+        Reject(audio, Package(invalid));
+        invalid.erase("gamedata/Music.cpk");
+        Reject(audio, Package(invalid));
+        Run(audio, zip, false);
+        const auto data = audio.root / "gamedata";
+        fs::rename(data / "Music", data / "old-music");
+        Expect(!DataReady(audio), "music source required");
+        Put(data / "MUSIC.CPK", "");
+        Expect(!DataReady(audio), "empty Music.cpk");
+        Put(data / "MUSIC.CPK", "presence only");
+        Expect(DataReady(audio), "archive-only audio readiness");
+        fs::remove(data / "PALSound.cpk");
+        Put(data / "PALSound/voice.wav", "loose");
+        Expect(DataReady(audio), "packed music with loose sound");
+    }
     {
         DataLocations grouped{temp / "grouped", temp / "grouped/save"};
         grouped.treeStage = temp / "tree-stage";

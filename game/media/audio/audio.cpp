@@ -117,7 +117,7 @@ void Audio::PlayMusic(std::vector<std::uint8_t> bytes,const portable::MusicPlayb
     s.music_last_tick=SDL_GetTicks();s.MusicPause();(*s.bindings.trace)<<"audio mixer music started operation="<<operation<<" member="<<command.member<<std::endl;
 }
 portable::MusicBookmark Audio::CaptureFieldMusic() const{
-    const auto& s=*impl_;
+    auto& s=*impl_;
     if(!s.music_stream || s.music_paused || s.movie_muted)return {};
 #if defined(__SWITCH__) && !SDL_MIXER_VERSION_ATLEAST(2,6,0)
     if(!s.music_stream->Playing())return {};
@@ -131,7 +131,12 @@ bool Audio::ApplyScriptMusicStop(std::uint64_t target_operation,std::uint32_t mo
     auto& s=*impl_;if(!s.music_stream||!s.music_stream->Owns(target_operation))return false;
     switch(mode){
         case 0u:if(seconds>0.1f)s.music_stream->FadeOut(seconds);else s.music_stream->StopImmediately();return true;
-        case 1u:return s.music_stream->SetRemainingThreshold(threshold_bits);
+        case 1u:
+#if defined(__SWITCH__) && !SDL_MIXER_VERSION_ATLEAST(2,6,0)
+            if(!s.music_stream->Playing() || !s.clock.Measure(s.music_bytes))return false;
+            s.music_stream->UsePlaybackClock(s.clock);
+#endif
+            return s.music_stream->SetRemainingThreshold(threshold_bits);
         case 2u:return true;
         default:return false;
     }

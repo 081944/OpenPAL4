@@ -1,4 +1,5 @@
 """Two local bare remotes: no credentials, game data or public writes."""
+import io
 import json
 import os
 from pathlib import Path
@@ -10,8 +11,9 @@ from urllib.request import Request
 
 import promote_update as u
 import release_git
-from release_assets import PublicDownload
-from release_git import GITEE, REPO
+from release_assets import PublicDownload, publish, verify_public
+
+PRODUCTION_HOSTS = u.HOSTS
 
 
 def local_git(*args, remote=None, data=None):
@@ -106,45 +108,77 @@ class Updates(unittest.TestCase):
         self.publish(switch)
         self.assertEqual(self.states("switch"), [first, first])
 
-    def test_legacy_android_skips_removed_releases_and_repairs_missing_alias(self):
-        old = manifest("android", "0.1.28", 29)
-        self.publish(old)
-        head = u.commit_index(None, "latest.json", self.index.read_bytes(), "old")
+    def test_no_legacy_alias_push(self):
+        self.publish(manifest("switch", "0.1.10"))
         for remote in self.hosts:
-            local_git("push", remote, head + ":refs/tags/android-update")
-        first = manifest("android", "0.1.29", 30)
-        self.publish(first)
-        local_git("push", self.hosts[1], ":refs/tags/android-update")
-        latest = manifest("android", "0.1.32", 34)
-        self.publish(latest)
-        self.publish(latest)
-        for remote in self.hosts:
-            data = local_git("--git-dir", remote, "show", "refs/tags/android-update:latest.json")
-            self.assertEqual(json.loads(data), latest)
-            self.assertEqual(local_git("--git-dir", remote, "branch", "--format=%(refname:short)"), "updates")
-        with self.assertRaisesRegex(ValueError, "compatibility"):
-            u.bridge("android", first, self.index)
+            self.assertEqual(local_git("--git-dir", remote, "tag", "-l"), "")
 
-    def test_switch_alias_stops_at_first_bridge(self):
-        self.publish(manifest("switch", "0.1.4"))
-        head = u.commit_index(None, "latest.json", self.index.read_bytes(), "old")
-        for remote in self.hosts:
-            local_git("push", remote, head + ":refs/tags/switch-update")
-        first = manifest("switch", "0.1.5")
-        self.publish(first)
-        self.publish(manifest("switch", "0.1.6"))
-        for remote in self.hosts:
-            data = local_git("--git-dir", remote, "show", "refs/tags/switch-update:latest.json")
-            self.assertEqual(json.loads(data), first)
+    def test_publication_stops_before_fallback_on_bad_primary(self):
+        import hashlib
+        asset = Path("OpenPAL4-Switch-0.1.10.nro")
+        asset.write_bytes(b"test image")
+        info = dict(manifest("switch", "0.1.10"), sha256=hashlib.sha256(asset.read_bytes()).hexdigest())
+        with patch.object(u, "git"), patch.object(u, "ref_sha", return_value=None), \
+                patch("release_assets.publish") as publish, \
+                patch.object(u, "verify_public", side_effect=RuntimeError("offline")):
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                u.publish_assets("switch", [(None, None)] * 2, "a" * 40, info, [asset])
+            publish.assert_called_once_with(self.hosts[0], "a" * 40, info, [asset])
+        self.assertEqual(self.states("switch"), [(None, None)] * 2)
+
+
+class PublicEndpoints(unittest.TestCase):
+    def test_anonymous_release_and_manifest_urls(self):
+        info = manifest("switch", "0.1.4")
+        with tempfile.TemporaryDirectory() as temp, patch("release_assets.urllib.request.build_opener") as build, \
+                patch("release_assets.time.sleep"), patch("builtins.print"):
+            asset = Path(temp, info["file"])
+            asset.write_bytes(b"package")
+            client = build.return_value
+            client.open.side_effect = lambda *_a, **_kw: io.BytesIO(b"package")
+            for remote, base, raw in (
+                (release_git.CNB, "https://cnb.cool/OpenPAL4/OpenPAL4/-/",
+                 "https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/"),
+                (release_git.GITHUB, "https://github.com/betesla/OpenPAL4/",
+                 "https://raw.githubusercontent.com/betesla/OpenPAL4/"),
+            ):
+                verify_public(remote, info, asset)
+                client.open.assert_called_with(f"{base}releases/download/{info['tag']}/{asset.name}", timeout=240)
+                verify_public(remote, info, asset, raw_path="updates/switch.json")
+                client.open.assert_called_with(raw + "updates/switch.json", timeout=240)
+
+    def test_production_hosts_and_redirects(self):
+        self.assertEqual((release_git.CNB, release_git.GITHUB), PRODUCTION_HOSTS)
+        handler = PublicDownload(release_git.CNB)
+        req = Request("https://cnb.cool/")
+        good = "https://asset.cnb.cool/assets/t/xyz?signature=abc"
+        self.assertEqual(handler.redirect_request(req, None, 302, "", {}, good).full_url, good)
+        for bad in (good.replace("https:", "http:"), good.replace("asset.", "fake."),
+                    good.replace("/assets/", "/raw/")):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "", {}, bad)
 
     def test_reject_other_port_or_redirect(self):
         with self.assertRaises(ValueError):
             u.validate("android", manifest("switch", "0.1.4"))
-        handler = PublicDownload(GITEE, "latest.json", "updates/switch.json")
-        req = Request("https://gitee.com/")
-        url = f"https://raw.giteeusercontent.com/{REPO}/raw/updates/switch.json"
-        self.assertEqual(handler.redirect_request(req, None, 302, "", {}, url).full_url, url)
-        for bad in (url.replace("switch", "android"), url.replace("https:", "http:"),
-                    url.replace("/updates/switch.json", "/switch-update/latest.json")):
+        for remote in PRODUCTION_HOSTS:
+            handler = PublicDownload(remote, raw=True)
+            req = Request(remote)
+            for url in ("https://asset.cnb.cool/assets/t", "https://release-assets.githubusercontent.com/t"):
+                with self.assertRaises(ValueError):
+                    handler.redirect_request(req, None, 302, "", {}, url)
+
+    def test_unknown_host_cannot_publish_or_fetch(self):
+        other = "https://old.invalid/project.git"
+        info = manifest("switch", "0.1.4")
+        with patch("release_assets.github_api") as api, patch("release_git.subprocess.check_output") as git, \
+                patch("release_assets.urllib.request.build_opener") as opener:
             with self.assertRaises(ValueError):
-                handler.redirect_request(req, None, 302, "", {}, bad)
+                publish(other, "a"*40, info, [])
+            with self.assertRaises(ValueError):
+                verify_public(other, info, Path(info["file"]))
+            with self.assertRaises(ValueError):
+                release_git.ref_sha(other, "refs/heads/main")
+            api.assert_not_called()
+            git.assert_not_called()
+            opener.assert_not_called()

@@ -18,6 +18,7 @@ sys.path[:0] = [str(repo / "launcher/ports/linux"), str(repo / "tools/portable")
 import launch
 import linux_update as updates
 import hd_ui
+import lan_service
 import pal4_data_package as package
 try:
     import desktop
@@ -55,6 +56,124 @@ class LinuxLauncher(unittest.TestCase):
             archive.writestr(package.MANIFEST, manifest)
             for name in names:
                 archive.writestr(name, b"y" if corrupt and name == "save/0.dat" else b"x")
+
+    @unittest.skipIf(desktop is None, "Tk unavailable")
+    def test_lan_pairing_buttons_during_busy_handshake(self):
+        dialog = Mock()
+        dialog.closed = False
+        dialog.state = {"enabled": True, "pairingCode": "012345", "busy": True}
+        desktop.LanDialog.update_buttons(dialog)
+        dialog.accept_button.configure.assert_called_once_with(state="normal")
+        dialog.reject_button.configure.assert_called_once_with(state="normal")
+        dialog.fetch_button.configure.assert_called_once_with(state="disabled")
+
+    @unittest.skipIf(desktop is None, "Tk unavailable")
+    def test_lan_transfer_display(self):
+        from lan_dialog import transfer_progress, peer_rows
+        self.assertEqual(transfer_progress({"busy": True, "total": 0}), (0, ""))
+        self.assertEqual(transfer_progress({"busy": True, "done": 5, "total": 4}), (1, "100%"))
+        self.assertEqual(transfer_progress({"busy": False, "done": 5, "total": 5}), (0, ""))
+        self.assertEqual(peer_rows([{"id": "peer", "name": "设备\n一", "paired": True}]),
+                         [("peer", "设备 一", "未发现地址", "已配对")])
+
+    @unittest.skipIf(desktop is None or (sys.platform != "win32" and not os.environ.get("DISPLAY")),
+                     "requires Tk and a display")
+    def test_lan_dialog_theme_selection_and_pairing(self):
+        import tkinter as tk
+        import weakref
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        app = desktop.Desktop.__new__(desktop.Desktop)
+        app.root, app.lan, app.lan_error, app.lan_state = root, Mock(), None, {}
+        app.colors = desktop.ui.palette(2, False)
+        app.theme_widgets = weakref.WeakKeyDictionary()
+        original = tk.Toplevel
+
+        def hidden(parent):
+            window = original(parent)
+            window.withdraw()
+            return window
+
+        with patch.object(tk, "Toplevel", side_effect=hidden):
+            view = desktop.LanDialog(app)
+        self.addCleanup(view.close)
+        first = {"id": "a", "name": "A", "paired": True, "address": "192.168.0.15"}
+        second = {"id": "b", "name": "B", "paired": False}
+        view.render({"enabled": True, "peers": [first, second]})
+        view.peers.selection_set("a")
+        view.render({"enabled": True, "peers": [second, first]})
+        self.assertEqual(view.selected_peer(), "a")
+        self.assertEqual(view.sync_button.winfo_manager(), "grid")
+        self.assertFalse(view.pair_button.winfo_manager())
+        app.colors = desktop.ui.palette(1, False)
+        view.render({"enabled": True, "peers": [second]})
+        self.assertIsNone(view.selected_peer())
+        self.assertEqual(view.tree_style.lookup("Lan.Treeview", "background"), app.colors.PANEL)
+        view.peers.selection_set("b")
+        view.update_buttons()
+        self.assertEqual(view.pair_button.winfo_manager(), "grid")
+        self.assertFalse(view.sync_button.winfo_manager())
+        view.render({"enabled": True, "pairingCode": "012345", "busy": True})
+        self.assertEqual(view.code.cget("text"), "012  345")
+        self.assertFalse(view.devices.winfo_manager())
+        app.lan.state.return_value = {"enabled": True, "busy": True, "done": 3, "total": 4}
+        view.accept_button.invoke()
+        app.lan.confirm.assert_called_once_with(True, "012345")
+        self.assertEqual(view.percent.cget("text"), "75%")
+        self.assertTrue(view.cancel_button.winfo_manager())
+        self.assertFalse(view.pairing.winfo_manager())
+        root.update_idletasks()
+        self.assertFalse(view.window.winfo_ismapped())
+
+    def test_lan_ctypes_adapter_marshals_state_and_actions(self):
+        class Function:
+            def __init__(self, result=0):
+                self.result = result
+                self.calls = []
+            def __call__(self, *args):
+                self.calls.append(args)
+                return self.result
+
+        library = type("Library", (), {})()
+        functions = {name: Function(result) for name, result in (
+            ("pal4_lan_create", 123), ("pal4_lan_create_error", b""),
+            ("pal4_lan_state_json", b'{"enabled":true,"peers":[]}'),
+            ("pal4_lan_last_error", b"operation failed"),
+            ("pal4_lan_configure", 0), ("pal4_lan_discover", 0),
+            ("pal4_lan_pair", 0), ("pal4_lan_confirm", 0),
+            ("pal4_lan_forget", 0), ("pal4_lan_fetch_data", 0),
+            ("pal4_lan_sync", 0), ("pal4_lan_cancel", 0),
+            ("pal4_lan_pause", 0), ("pal4_lan_resume", 0),
+            ("pal4_lan_destroy", None),
+        )}
+        for name, function in functions.items():
+            setattr(library, name, function)
+        with patch.object(lan_service.ctypes, "CDLL", return_value=library):
+            service = lan_service.LanService(self.root, self.data / "save", self.home / "lan", "测试机", ui_directory=self.home / "ui")
+            self.assertEqual(service.state(), {"enabled": True, "peers": []})
+            service.configure(True, False, True)
+            service.discover()
+            service.pair("peer-1")
+            service.confirm(True, "029182")
+            service.fetch_data("peer-1")
+            service.sync("peer-1")
+            service.cancel()
+            service.pause()
+            service.resume()
+            service.close()
+        self.assertEqual(functions["pal4_lan_create"].calls[0],
+                         (str(self.root).encode(), str(self.data / "save").encode(),
+                          str(self.home / "lan").encode(), "测试机".encode(), str(self.home / "ui").encode()))
+        self.assertEqual(functions["pal4_lan_configure"].calls[0][1:], (1, 0, 1))
+        self.assertEqual(functions["pal4_lan_confirm"].calls[0][1:], (1, b"029182"))
+        self.assertEqual(functions["pal4_lan_pair"].calls[0][1], b"peer-1")
+        self.assertIsNone(service.handle)
+
+    def test_render_scale_command_line_reaches_native_player(self):
+        with patch.object(os, "execv") as execute:
+            launch.launch(["--render-scale-percent", "75"])
+            self.assertEqual(execute.call_args.args[1][1:], ["--render-scale-percent", "75"])
 
     def test_import_then_use_directory_without_replacing_saves(self):
         self.make_package()
@@ -97,6 +216,19 @@ class LinuxLauncher(unittest.TestCase):
             self.assertIn("核心 9.8.7", desktop.about_text())
             self.assertIn("Linux(dev)", desktop.about_text())
             self.assertEqual(desktop.make_report(-signal.SIGSEGV)["version"], "dev")
+
+    @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
+    def test_home_rows_follow_template_order_and_gaps(self):
+        ui = desktop.ui
+        rows = (ui.HOME_ROWS[0], ("disclaimer",), ("resume",), ("status",), ("data",),
+                ("settings", "play"), ("crash",), ("exit", "about", "help"))
+        with patch.object(ui, "HOME_ROWS", rows), patch.object(ui, "HOME_GAPS", tuple(range(len(rows)))):
+            layout = list(desktop.home_rows())
+        self.assertEqual(layout[0][0], ("title", "version", "theme", "update"))
+        self.assertEqual([fields for fields, _, _ in layout[1:]], [rows[1], *rows[3:]])
+        self.assertEqual([gap for _, gap, _ in layout[1:]], [1, 3, 4, 5, 6, 7])
+        self.assertEqual(layout[2][2], ui.STATUS_BOX[3])
+        self.assertEqual(layout[-2][2], ui.CRASH_BOX[3])
 
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_numbered_saves_do_not_replace_existing_slots(self):
@@ -153,16 +285,23 @@ class LinuxLauncher(unittest.TestCase):
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_settings_select_title_screen_only_for_this_launch(self):
         view = desktop.Desktop.__new__(desktop.Desktop)
+        view.lan, view._lan_paused = Mock(), False
         view.data = self.root / "gamedata"
         view.process = None
         view.root = Mock()
-        with patch.object(desktop, "missing_files", return_value=[]), \
+        with patch.dict(os.environ, {"PAL4_RENDER_SCALE_PERCENT": "67"}), \
+             patch.object(desktop, "missing_files", return_value=[]), \
              patch.object(desktop.subprocess, "Popen") as run:
             view.settings()
+            view.lan.pause.assert_called_once_with()
+            view._resume_lan()
+            view.lan.resume.assert_called_once_with()
             self.assertEqual(run.call_args.kwargs["env"]["PAL4_LAUNCHER_SETTINGS"], "1")
+            self.assertEqual(run.call_args.kwargs["env"]["PAL4_RENDER_SCALE_PERCENT"], "67")
             view.process = None
             view.play()
             self.assertEqual(run.call_args.kwargs["env"]["PAL4_LAUNCHER_SETTINGS"], "0")
+            self.assertEqual(run.call_args.kwargs["env"]["PAL4_RENDER_SCALE_PERCENT"], "67")
 
     @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
     def test_missing_data_reports_actual_paths(self):
@@ -181,12 +320,41 @@ class LinuxLauncher(unittest.TestCase):
         self.assertEqual(desktop.ui_path(root), ui)
         self.assertEqual(desktop.ui_path(ui), ui)
         view = desktop.Desktop.__new__(desktop.Desktop)
+        view.lan = None
         view.data, view.ui_data, view.process, view.root = self.root, str(root), None, Mock()
         with patch.object(desktop, "missing_files", return_value=[]), patch.object(desktop.subprocess, "Popen") as run:
             view.play()
             self.assertEqual(run.call_args.args[0][-2:], ["--rmlui-data", str(ui)])
         (ui / next(iter(package.UI_REQUIRED))).unlink()
         self.assertIsNone(desktop.ui_path(root))
+
+    def test_ui_release_sources_integrity_and_cancellation(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            for name in package.UI_REQUIRED:
+                z.writestr(name, b"ok")
+        payload = buffer.getvalue()
+        pin = {"version": "1.2.3", "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        urls = tuple(updates.assets("hd-ui-v1.2.3", "OpenPAL4-HD-UI-1.2.3.zip"))
+        with patch.object(hd_ui, "pin", return_value=pin):
+            for i, bad in enumerate((OSError(), io.BytesIO(b"x" * len(payload)), io.BytesIO(payload[:-1]))):
+                with patch.object(updates, "fetch", side_effect=[bad, io.BytesIO(payload)]) as get:
+                    target = hd_ui.download_and_install(self.home / str(i))
+                    self.assertEqual(tuple(call.args[0] for call in get.call_args_list), urls)
+                    self.assertTrue(all((target / name).is_file() for name in package.UI_REQUIRED))
+            with patch.object(updates, "fetch", return_value=io.BytesIO(payload)) as get:
+                hd_ui.download_and_install(self.home / "primary")
+                get.assert_called_once_with(urls[0])
+            with patch.object(updates, "fetch", side_effect=OSError()) as get:
+                with self.assertRaises(InterruptedError):
+                    hd_ui.download_and_install(self.home / "cancel", lambda: get.called)
+                get.assert_called_once_with(urls[0])
+                self.assertFalse((self.home / "cancel").exists())
+            with patch.object(updates, "fetch", side_effect=lambda url: io.BytesIO(b"x")) as get:
+                with self.assertRaises(RuntimeError):
+                    hd_ui.download_and_install(self.home / "failed")
+                self.assertEqual(get.call_count, 2)
+                self.assertFalse((self.home / "failed").exists())
 
     def test_ui_zip_install_and_reject_bad_or_unsafe(self):
         archive = self.home / "ui.zip"
@@ -230,6 +398,10 @@ class LinuxLauncher(unittest.TestCase):
             item.write_bytes(b"x")
         self.assertEqual(desktop.data_path(root), data)
         self.assertEqual(desktop.missing_files(data), [])
+        (data / "music").rmdir()
+        self.assertIn("Music/ 或 Music.cpk", desktop.missing_files(data))
+        (data / "MUSIC.CPK").write_bytes(b"x")
+        self.assertEqual(desktop.missing_files(data), [])
         (data / "palsound.cpk").unlink()
         self.assertIn("PALSound/ 或 PALSound.cpk", desktop.missing_files(data))
         (data / "palsound").mkdir()
@@ -254,6 +426,101 @@ class LinuxLauncher(unittest.TestCase):
             self.assertIn(255, values)
             self.assertTrue(any(0 < value < 255 for value in values))
 
+    @unittest.skipIf(desktop is None, "desktop launcher requires optional Tk")
+    def test_home_rows_respect_native_minima_and_available_height(self):
+        template = [(29, 64), (1, 36), (27, 112), (20, 112), (20, 70), (12, 80), (28, 76)]
+        native = [64, 24, 94, 94, 100, 36, 52]
+        for height in (600, 620, 640, 720, 900):
+            fitted = desktop.fit_home_rows(height, native, template)
+            self.assertEqual(len(fitted), len(native))
+            self.assertLessEqual(sum(row for _, row in fitted), height)
+            for minimum, (gap, row) in zip(native, fitted):
+                self.assertGreaterEqual(row - gap, minimum)
+                self.assertGreaterEqual(gap, 0)
+        self.assertEqual(desktop.fit_home_rows(100, [120], [(20, 50)]), [(0, 120)])
+
+    @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
+    def test_home_fits_supported_window_sizes(self):
+        import tkinter as tk
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        monitor = Mock()
+        monitor.events = queue.Queue()
+        with patch.object(desktop, "SystemThemeMonitor", return_value=monitor):
+            app = desktop.Desktop(root)
+        app.upload_button.grid(row=0, column=0, sticky="w")
+
+        def check_visible(widget):
+            self.assertTrue(widget.winfo_ismapped(), str(widget))
+            x = widget.winfo_rootx() - root.winfo_rootx()
+            y = widget.winfo_rooty() - root.winfo_rooty()
+            self.assertGreaterEqual(min(x, y), 0, str(widget))
+            self.assertLessEqual(x + widget.winfo_width(), root.winfo_width(), str(widget))
+            self.assertLessEqual(y + widget.winfo_height(), root.winfo_height(), str(widget))
+            self.assertLessEqual(widget.winfo_x() + widget.winfo_width(), widget.master.winfo_width(), str(widget))
+            self.assertLessEqual(widget.winfo_y() + widget.winfo_height(), widget.master.winfo_height(), str(widget))
+            if isinstance(widget, (tk.Label, tk.Button)):
+                self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth(), widget.cget("text"))
+                self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight(), widget.cget("text"))
+            for child in widget.winfo_children():
+                check_visible(child)
+
+        for width, height in ((800, 600), (800, 620), (1024, 600), (1024, 768), (1280, 720)):
+            with self.subTest(width=width, height=height):
+                root.geometry(f"{width}x{height}")
+                root.update()
+                self.assertEqual((root.winfo_width(), root.winfo_height()), (width, height))
+                for widget in (*app.home_buttons.values(), app.version, app.status, app.details_button,
+                               *app.ui_buttons, app.upload_button):
+                    check_visible(widget)
+
+    @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
+    def test_home_actions_and_data_dialog_keyboard(self):
+        import tkinter as tk
+        ui = desktop.ui
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        monitor = Mock()
+        monitor.events = queue.Queue()
+        with patch.object(desktop, "SystemThemeMonitor", return_value=monitor):
+            app = desktop.Desktop(root)
+        root.update()
+        self.assertEqual(app.version.cget("text").splitlines(),
+                         list(ui.home_versions(desktop.CORE_VERSION, "Linux", desktop.PORT_VERSION)))
+        buttons = app.home_buttons
+        self.assertEqual(list(buttons), [item.action for item in ui.HOME_ITEMS])
+        data = buttons["data"]
+        self.assertGreater(data.winfo_width(), buttons["play"].winfo_width())
+        self.assertEqual(data.winfo_width(), app.status.winfo_width())
+        self.assertIs(buttons["play"].tk_focusNext(), buttons["settings"])
+        self.assertIs(buttons["settings"].tk_focusNext(), data)
+        with patch.object(app, "choose_data") as choose, patch.object(app, "choose_saves") as saves:
+            for key, index in (("<Return>", None), ("<space>", 0), ("<Return>", 1)):
+                data.focus_force()
+                root.update()
+                data.event_generate(key)
+                root.update()
+                dialog = root.grab_current()
+                self.assertIsInstance(dialog, tk.Toplevel)
+                choices = dialog.winfo_children()
+                self.assertEqual([b.cget("text") for b in choices],
+                                 [name for _, name in ui.DATA_CHOICES] + ["局域网配对与同步"])
+                self.assertIs(root.focus_get(), choices[0])
+                target = choices[index or 0]
+                if index == 1:
+                    choices[0].event_generate("<Tab>")
+                root.update()
+                self.assertIs(root.focus_get(), target)
+                target.event_generate("<Escape>" if index is None else "<Return>")
+                root.update()
+                self.assertIsNone(root.grab_current())
+                self.assertIs(root.focus_get(), data)
+                if index is None:
+                    choose.assert_not_called()
+                    saves.assert_not_called()
+            choose.assert_called_once_with()
+            saves.assert_called_once_with()
+
     @unittest.skipIf(desktop is None or not os.environ.get("DISPLAY"), "requires Tk and a display")
     def test_theme_persistence_live_system_and_open_dialog(self):
         import tkinter as tk
@@ -271,7 +538,12 @@ class LinuxLauncher(unittest.TestCase):
                 except tk.TclError:
                     pass
             self.addCleanup(cleanup_root)
-            app = desktop.Desktop(root)
+            with patch.object(root, "iconphoto", wraps=root.iconphoto) as iconphoto:
+                app = desktop.Desktop(root)
+                iconphoto.assert_called_once()
+                default, image = iconphoto.call_args.args
+                self.assertTrue(default)
+                self.assertEqual((image.width(), image.height()), (256, 256))
             root.update()
             self.assertEqual(app.theme_mode, 0)
             self.assertEqual(app.theme_button.cget("text"), "Auto")
@@ -363,18 +635,70 @@ class LinuxUpdate(unittest.TestCase):
 
     def test_channel_and_redirects(self):
         raw = json.dumps(self.info).encode()
-        with patch.object(updates, "fetch", side_effect=[OSError(), io.BytesIO(raw)]) as get:
-            self.assertEqual(updates.check("0.1.0"), self.info)
-            self.assertEqual(tuple(call.args[0] for call in get.call_args_list), updates.INDEXES)
-        with patch.object(updates, "fetch", return_value=io.BytesIO(raw)):
+        self.assertTrue(updates.INDEXES[0].startswith("https://cnb.cool/OpenPAL4/OpenPAL4/"))
+        self.assertTrue(updates.INDEXES[0].endswith("/linux.json"))
+        self.assertEqual(updates.INDEXES[1], "https://raw.githubusercontent.com/betesla/OpenPAL4/updates/linux.json")
+        for invalid in (OSError(), io.BytesIO(b"{}"), io.BytesIO(b"not JSON"), io.BytesIO(b"x"*4097)):
+            with patch.object(updates, "fetch", side_effect=[invalid, io.BytesIO(raw)]) as get:
+                self.assertEqual(updates.check("0.1.0"), self.info)
+                self.assertEqual(tuple(call.args[0] for call in get.call_args_list), updates.INDEXES)
+        with patch.object(updates, "fetch", return_value=io.BytesIO(raw)) as get:
             self.assertIsNone(updates.check("0.1.1"))
+            get.assert_called_once_with(updates.INDEXES[0])
         for change in (dict(platform="windows"), dict(size=True), dict(file="../test"), dict(tag="latest")):
             with self.assertRaises(ValueError):
                 updates.manifest(json.dumps(dict(self.info, **change)).encode())
-        redirect = updates.ReleaseRedirect(updates.INDEXES[0])
-        for url in ("http://gitee.com/x", "https://evil.invalid/x", "https://raw.giteeusercontent.com/other"):
+        from urllib.request import Request
+        sources = updates.assets(self.info["tag"], updates.PACKAGE)
+        cdns = ("asset.cnb.cool", "release-assets.githubusercontent.com")
+        for i, source in enumerate(sources):
+            redirect = updates.ReleaseRedirect(source)
+            signed = f"https://{cdns[i]}/blob?sig=x"
+            request = redirect.redirect_request(Request(source), None, 302, "", {}, signed)
+            self.assertEqual(request.full_url, signed)
             with self.assertRaises(ValueError):
-                redirect.redirect_request(None, None, None, None, None, url)
+                redirect.redirect_request(request, None, 302, "", {}, signed)
+            for url in ("http://" + cdns[i] + "/x", signed + "#fragment", "https://evil.invalid/x",
+                        f"https://{cdns[1-i]}/x", f"https://{cdns[i]}.example/x",
+                        f"https://user@{cdns[i]}/x", f"https://{cdns[i]}:8443/x", source):
+                with self.assertRaises(ValueError):
+                    redirect.redirect_request(Request(source), None, 302, "", {}, url)
+
+    def test_download_verified_fallback_and_cancel(self):
+        sources = tuple(updates.assets(self.info["tag"], updates.PACKAGE))
+        self.assertTrue(sources[0].startswith("https://cnb.cool/OpenPAL4/OpenPAL4/"))
+        self.assertTrue(sources[1].startswith("https://github.com/betesla/OpenPAL4/"))
+        for bad in (b"x", b"x" * len(self.archive), self.archive + b"x"):
+            with patch.object(updates, "fetch", side_effect=[io.BytesIO(bad), io.BytesIO(self.archive)]) as get:
+                out = io.BytesIO()
+                updates.download(self.info, out)
+                self.assertEqual(out.read(), self.archive)
+                self.assertEqual(tuple(call.args[0] for call in get.call_args_list), sources)
+        for action in (lambda stop: updates.check("0.1.0", stop),
+                       lambda stop: updates.download(self.info, io.BytesIO(), stop)):
+            with patch.object(updates, "fetch", side_effect=InterruptedError()) as get:
+                with self.assertRaises(InterruptedError):
+                    action(None)
+                self.assertEqual(get.call_count, 1)
+            with patch.object(updates, "fetch", side_effect=OSError()) as get:
+                with self.assertRaises(InterruptedError):
+                    action(lambda: get.called)
+                self.assertEqual(get.call_count, 1)
+
+    def test_packaged_updater_keeps_legacy_allowlist(self):
+        from runpy import run_path
+        src = Path(updates.__file__)
+        policy = src.with_name("update_sources.py").read_text("utf8")
+        marker = "from update_sources import manifests, assets"
+        cmake = (repo / "game/ports/linux/CMakeLists.txt").read_text("utf8")
+        self.assertIn('string(REPLACE "' + marker + '"', cmake)
+        self.assertIn('"${CMAKE_CURRENT_BINARY_DIR}/linux_update.py"', cmake)
+        packaged = self.root / "linux_update.py"
+        packaged.write_text(src.read_text("utf8").replace(marker, policy), "utf8")
+        with patch.dict(sys.modules, {"update_sources": None}):
+            module = run_path(str(packaged))
+        self.assertEqual(module["INDEXES"], updates.INDEXES)
+        self.assertNotIn("update_sources.py", module["FILES"])
 
     def test_invalid_package(self):
         with patch.object(updates, "fetch", side_effect=lambda url: io.BytesIO(b"x" * len(self.archive))):

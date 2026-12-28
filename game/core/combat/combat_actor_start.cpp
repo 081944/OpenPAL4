@@ -96,7 +96,12 @@ void CombatActorStart::CreateMonsters(std::uint32_t config,std::int32_t count){
     auto& p=*impl_;if(p.busy || p.monsters_started || p.players_started)throw std::logic_error("Combat monster creation order is invalid");
     struct Guard{bool& busy;~Guard(){busy=false;}} guard{p.busy};p.busy=true;p.RequireDependencies();p.services.ValidateReady();
     p.monsters_started=true;
-    p.roster.CreateMonsters(p.config,config,count,[&](std::uint32_t actor){p.Notify(actor,false);});
+    p.roster.CreateMonsters(p.config,config,count,[&](std::uint32_t actor,std::int32_t state){
+        p.Notify(actor,false);
+        // 0x5334A0: only this CbMonster was marked by the field fragrance.
+        // Apply after me_new_added, otherwise stage entry resets the timed list.
+        if(state==1)p.services.ApplyMonsterEntrySkill(actor,17020u);
+    });
     p.monsters_done=true;
 }
 void CombatActorStart::CreateSummonedMonster(std::int32_t id) {

@@ -100,9 +100,9 @@ void CombatWorldResources::Load(std::string_view area) {
 
     auto next = std::make_unique<State>();
     next->area = area;
-    // Match ArenaSource's lookup on case-sensitive volumes (M01 -> m01.cpk).
-    // HarmonyOS also uses a case-sensitive filesystem after importing the
-    // portable package, whose entries preserve the original lowercase names.
+    // Use the same case resolution as ArenaSource. The original data contains
+    // m01.cpk, but the encounter requests M01, including on Android and on
+    // HarmonyOS (case-sensitive filesystem after importing the portable package).
     const auto package_path = ResolveOriginalPath(game_data_ / "PALWorld" / "CombatWorld" /
         (std::string(area) + ".cpk"));
     if (!std::filesystem::is_regular_file(package_path))

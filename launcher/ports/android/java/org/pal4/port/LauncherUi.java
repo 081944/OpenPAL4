@@ -102,23 +102,39 @@ final class LauncherUi {
     static final String DISCLAIMER = "开源免费，玩家共创，请使用正版游戏数据游玩儿";
     static final String QQ = "722274897";
     static final String GITHUB = "https://github.com/betesla/OpenPAL4";
-    static final String GITEE = "https://gitee.com/betesla/OpenPAL4";
+    static final String CNB = "https://cnb.cool/OpenPAL4/OpenPAL4";
     static final String PORT_INVITE = "正在招募鸿蒙等平台的移植开发者。想让 OpenPAL4 跑在更多设备上？欢迎加入 QQ 群！";
     static final String LICENSE_NOTE = "第三方许可：RmlUi、librw（MIT），miniLZO（GPL-2.0-or-later）等。";
     static final String UPLOAD = "上传崩溃记录";
     static final String ABOUT_LABEL = "关于";
+    static final String CREDITS_LABEL = "鸣谢与许可";
+    static final String TEAM_LABEL = "返回团队";
+    static final String JOIN_TEAM = "加入移植团队";
+    static final String COPY_GROUP = "复制 QQ 群号";
+    static final String PROJECT_NOTICE = "非官方开源项目，程序免费，不含原版游戏资源，请勿购买倒卖版本。";
+    static final String PROJECT_LICENSE = "OpenPAL4 采用 GPL-3.0-or-later 协议。";
+    static final String NOTICE_LOCATION = "完整清单见仓库 docs/THIRD_PARTY_NOTICES.md。";
     static final String HELP_LABEL = "使用帮助";
     static final String EXIT_LABEL = "退出";
     static final String PLAY = "启动游戏";
     static final String SETTINGS = "设置";
+    static final String DATA_MANAGER = "数据与存档";
+    static final String LOCAL_IMPORT_HINT = "从 SD 卡导入游戏数据或存档";
     static final String IMPORT_DATA = "导入游戏数据";
     static final String CHOOSE_DATA = "选择游戏目录";
     static final String IMPORT_SAVES = "单独导入存档";
     static final String HELP = "首次使用\n1. 使用 Steam 或方块等平台的正版游戏数据。\n2. 在电脑用 OpenPAL4 数据打包器制作 .pal4data，包含运行界面。\n3. 将文件传到设备，在启动器打开「数据与存档」，选择导入游戏数据。\n4. 需要读入存档时，另行制作并导入 .pal4save。\n校验失败：按提示检查缺失文件，验证正版游戏完整性后重新打包。\n仅更新程序无需重新导入。发布页及支持群见「关于」。";
-    static final String DESKTOP_HELP = "首次使用\n1. 准备 Steam 或方块等平台的正版游戏数据。\n2. 选择包含 PALActor.cpk 和 script.cpk 的 gamedata 目录。\n3. 根据提示检查数据和运行界面，再启动游戏。\n导入 .pal4save 只处理存档。校验失败请先验证原版文件完整性。\n发布页及支持群见「关于」。";
+    static final String DESKTOP_HELP = "首次使用\n1. 准备 Steam 或方块等平台的正版游戏数据。\n2. 打开「数据与存档」→「选择游戏目录」，定位包含 PALActor.cpk 和 script.cpk 的 gamedata 目录。\n3. 根据提示检查数据和运行界面，再启动游戏。\n导入 .pal4save 只处理存档。校验失败请先验证原版文件完整性。\n发布页及支持群见「关于」。";
+    static final String SAVE_IMPORT_ACTION = "导入存档";
+    static final String SAVE_EXPORT_ACTION = "导出存档";
+    static final String SAVE_EXPORT_HINT = "仅包含普通存档和预览图。";
+    static final String IMPORT_DATA_HINT = "选择 .pal4data 数据包";
+    static final String IMPORT_SAVES_HINT = "选择 .pal4save 存档包";
+    static final String RESUME_GAME = "继续游戏";
+    static final String RESUME_HINT = "恢复最近一次切到后台时保存的进度";
     static final String THEME_AUTO = "Auto";
     static final String THANKS = "杨东：跑通游戏全流程，并提交了大量 Bug 修复\n我的意中人是个盖世英雄：完成全流程测试，并反馈了大量 Bug\n测试与反馈：北风、止血草、慕容、OpenPAL4-QA、aither、rick、qingshang8、匿名反馈\n感谢开源社区及所有参与测试的玩家。";
-    static final String ABOUT = "开源仙剑4 · OpenPAL4\n非官方开源项目 · GPL-3.0-or-later\n程序免费，不含原版游戏资源，请勿购买倒卖版本。\nGitHub  https://github.com/betesla/OpenPAL4\nGitee  https://gitee.com/betesla/OpenPAL4\n支持 QQ 群：722274897\n正在招募鸿蒙等平台的移植开发者。想让 OpenPAL4 跑在更多设备上？欢迎加入 QQ 群！\n\n主要贡献者\n主要作者：北风7P  https://space.bilibili.com/109801988\niOS / macOS 移植作者：掌机宇宙  https://space.bilibili.com/269524810\n主要测试人员：CV慕容承羿  https://space.bilibili.com/7875127\n\n特别鸣谢\n杨东：跑通游戏全流程，并提交了大量 Bug 修复\n我的意中人是个盖世英雄：完成全流程测试，并反馈了大量 Bug\n测试与反馈：北风、止血草、慕容、OpenPAL4-QA、aither、rick、qingshang8、匿名反馈\n感谢开源社区及所有参与测试的玩家。\n第三方许可：RmlUi、librw（MIT），miniLZO（GPL-2.0-or-later）等。\n完整清单见项目仓库 docs/THIRD_PARTY_NOTICES.md。";
+    static final String ABOUT = "开源仙剑4 · OpenPAL4\n非官方开源项目 · GPL-3.0-or-later\n程序免费，不含原版游戏资源，请勿购买倒卖版本。\nGitHub  https://github.com/betesla/OpenPAL4\nCNB  https://cnb.cool/OpenPAL4/OpenPAL4\n支持 QQ 群：722274897\n正在招募鸿蒙等平台的移植开发者。想让 OpenPAL4 跑在更多设备上？欢迎加入 QQ 群！\n\n主要贡献者\n主要作者：北风7P  https://space.bilibili.com/109801988\niOS / macOS 移植作者：掌机宇宙  https://space.bilibili.com/269524810\n主要测试人员：CV慕容承羿  https://space.bilibili.com/7875127\n\n特别鸣谢\n杨东：跑通游戏全流程，并提交了大量 Bug 修复\n我的意中人是个盖世英雄：完成全流程测试，并反馈了大量 Bug\n测试与反馈：北风、止血草、慕容、OpenPAL4-QA、aither、rick、qingshang8、匿名反馈\n感谢开源社区及所有参与测试的玩家。\n第三方许可：RmlUi、librw（MIT），miniLZO（GPL-2.0-or-later）等。\n完整清单见项目仓库 docs/THIRD_PARTY_NOTICES.md。";
     private static final String[][] CONTRIBUTORS = {
         {"主要作者", "北风7P", "https://space.bilibili.com/109801988"},
         {"iOS / macOS 移植作者", "掌机宇宙", "https://space.bilibili.com/269524810"},
@@ -128,15 +144,6 @@ final class LauncherUi {
     static String contributorRole(int i) { return i >= 0 && i < CONTRIBUTORS.length ? CONTRIBUTORS[i][0] : ""; }
     static String contributorName(int i) { return i >= 0 && i < CONTRIBUTORS.length ? CONTRIBUTORS[i][1] : ""; }
     static String contributorUrl(int i) { return i >= 0 && i < CONTRIBUTORS.length ? CONTRIBUTORS[i][2] : ""; }
-    static final int PULSE_MS = 2500;
-    static final int WIDTH = 1280;
-    static final int HEIGHT = 720;
-    static final int COLUMN_GAP = 24;
-    static final int ROW_GAP = 20;
-    static final int FOOTER_GAP = 16;
-    static final String DATA_MANAGER = "数据与存档";
-    static final String RESUME_GAME = "继续游戏";
-    static final String RESUME_HINT = "恢复最近一次切到后台时保存的进度";
     static final class DataChoice {
         final boolean saves;
         final String label;
@@ -146,8 +153,26 @@ final class LauncherUi {
         new DataChoice(false, "游戏数据"),
         new DataChoice(true, "仅存档"),
     };
+    static final int PULSE_MS = 2500;
     static String homeVersions(String core, String platform, String port) {
         return "Core  " + core + "\n" + platform + "  " + port;
+    }
+    static final int COMPACT_WIDTH = 350;
+    static final int STACK_WIDTH = 560;
+    static final int COMPACT_INSET = 12;
+    static final int STACK_INSET = 18;
+    static final int WIDE_INSET = 26;
+    static final int WIDTH = 1280;
+    static final int HEIGHT = 720;
+    static final int MARGIN = 72;
+    static final int COLUMN_GAP = 24;
+    static final int ROW_GAP = 20;
+    static final int FOOTER_GAP = 16;
+    static int homeArrangement(float widthDp) {
+        return widthDp < COMPACT_WIDTH ? 2 : widthDp < STACK_WIDTH ? 1 : 0;
+    }
+    static int homeInset(int arrangement) {
+        return arrangement == 2 ? COMPACT_INSET : arrangement == 1 ? STACK_INSET : WIDE_INSET;
     }
     enum Slot { TITLE, VERSION, STORAGE, THEME, UPDATE, DISCLAIMER, RESUME, PLAY, SETTINGS, DATA, STATUS, CRASH, ABOUT, HELP, EXIT }
     static final class HomeItem {
@@ -178,12 +203,12 @@ final class LauncherUi {
     }
     static final HomeRow[] HOME_ROWS = {
         new HomeRow(0, 0, false, Slot.TITLE, Slot.VERSION, Slot.STORAGE, Slot.THEME, Slot.UPDATE),
-        new HomeRow(1, COLUMN_GAP, false, Slot.DISCLAIMER),
-        new HomeRow(27, COLUMN_GAP, false, Slot.RESUME),
-        new HomeRow(27, COLUMN_GAP, false, Slot.PLAY, Slot.SETTINGS),
-        new HomeRow(ROW_GAP, COLUMN_GAP, false, Slot.DATA),
-        new HomeRow(ROW_GAP, COLUMN_GAP, false, Slot.STATUS),
+        new HomeRow(1, 24, false, Slot.DISCLAIMER),
+        new HomeRow(27, 24, false, Slot.RESUME),
+        new HomeRow(27, 24, false, Slot.PLAY, Slot.SETTINGS),
+        new HomeRow(20, 24, false, Slot.DATA),
+        new HomeRow(20, 24, false, Slot.STATUS),
         new HomeRow(12, 24, true, Slot.CRASH),
-        new HomeRow(28, FOOTER_GAP, true, Slot.ABOUT, Slot.HELP, Slot.EXIT),
+        new HomeRow(28, 16, true, Slot.ABOUT, Slot.HELP, Slot.EXIT),
     };
 }

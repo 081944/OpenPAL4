@@ -12,8 +12,43 @@ struct Host:IScriptContextServices {
     std::vector<ScriptToken> requests;
     ScriptResponse Invoke(const ScriptRequest& request) override {requests.push_back(request.token);return {{},true};}
 };
+// Separate a line being queued from the service acknowledging its completion.
+// Exercise the real script stack, not rendering or audio playback.
+void CheckDialogueContinuation() {
+    struct Dialogue final : IScriptContextServices {
+        int lines{}, waits{};
+        ScriptResponse Invoke(const ScriptRequest& request) override {
+            const auto& call = request.call;
+            if (call.system_id == 240) { // giTalk
+                Check(call.arguments.size()==2 &&
+                      std::get<std::string>(call.arguments[0])=="Q01.line" &&
+                      std::get<std::string>(call.arguments[1])=="voice01", "wrong dialogue payload");
+                ++lines;
+                return {};
+            }
+            Check(call.system_id==244 && lines==1, "expected giTalkWait after dialogue");
+            ++waits;
+            return {{},true};
+        }
+    } dialog;
+    ScriptGlobals globals{};
+    ScriptStack stack(globals);
+    stack.Compile("dialogue",R"(void Main(){
+        global_mvar=10;giTalk("Q01.line","voice01");giTalkWait();global_mvar+=7;
+    })");
+    Check(stack.Push("dialogue","void Main()",dialog) && stack.Tick(0)==ScriptState::suspended &&
+          stack.WaitKind()==ScriptWaitKind::external && stack.Pending(), "dialogue did not wait");
+    const auto token=*stack.Pending();
+    Check(!stack.Complete({token.context,token.sequence+1}) &&
+          stack.Tick(5)==ScriptState::suspended && globals[0]==10,"dialogue resumed without its token");
+    Check(stack.Complete(token) && !stack.Complete(token), "dialogue completion not single-use");
+    Check(stack.Tick(0)==ScriptState::finished && globals[0]==17 &&
+          dialog.lines==1 && dialog.waits==1 && stack.PopFinished(), "dialogue replayed or lost continuation");
+    std::cout<<"dialogue: lines=1 waits=1 wrong_and_duplicate_rejected=1 progress=10->17\n";
+}
 int main() {
     try {
+        CheckDialogueContinuation();
         ScriptGlobals globals{};Host host;ScriptStack stack(globals);
         {
             ScriptGlobals batch_globals{};Host batch_host;ScriptStack batch(batch_globals);

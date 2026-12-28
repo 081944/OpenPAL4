@@ -55,7 +55,7 @@ public:
     ActorRenderer& ModelRenderer(Actor&);
     void BindActorActivities(std::function<void(std::uint32_t)>);
     void UnbindActorActivities();
-    void BindShadowSettings(std::function<ShadowGroundSettings()>);
+    void BindShadowSettings(std::function<ShadowGroundSettings()>,bool load_shadows=true);
     void UnbindShadowSettings();
     void BeginStageActorUpdate();
     void UpdateActorResource(std::uint32_t actor,float elapsed);

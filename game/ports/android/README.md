@@ -21,6 +21,13 @@ Bink FFmpeg 静态库构建。普通开发包包含编译的 SPIR-V，不含原�
 手机用 `-Abi arm64-v8a` 构建，`-FfmpegRoot` 下需有对应 ABI 的 Bink 静态库。
 `build-bink-ffmpeg.sh` 可从现有 FFmpeg 源码和 Linux NDK 生成该目录。
 
+Android 主机测试可选：将本机 JDK 的 JNI 头和项目根目录加入 include，用 C++20 将
+`launcher/ports/android/jni/launcher_audio_cpk_jni.cpp` 构建为主机 `pal4_launcher` 动态库；
+将 `PAL4_TEST_STEAM_AUDIO_LIBRARY_DIR` 设为该库所在目录，并设置
+`PAL4_TEST_STEAM_AUDIO_ROOT` 为含原版 `gamedata/Music` 和 `gamedata/PALSound` 的游戏根目录。
+Gradle 只将两个音频子目录和对应的 JNI 动态库登记为测试输入，不扫描存档，并为测试 JVM 设置本机库搜索路径。
+`SteamAudioArchivesTest` 使用私有暂存目录实测归档、恢复与冲突保护，不需要登录或联网。
+
 ### 导入向导与 Steam 云存档
 
 **导出存档**：在首页点「数据与存档」，选中内部存储或 SD 卡，在「存档」一行直接点「导出存档」，旁边是「导入存档」。
@@ -46,6 +53,11 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
   （大小、Steam 文件哈希，以及原版 CPK 的 SHA-256）。全部匹配且启动检查通过时，
   跳过游戏内容下载和安装，不影响已勾选的云存档。缺文件只补缺项；已有同名文件
   内容不同时报告路径，不直接覆盖。另一存储位置只复用未完成的下载缓存。
+- Steam 的 Music 与 PALSound 散文件经原 Steam 清单和 SHA-1 校验后，由共享原生打包器
+  生成 `Music.cpk`、`PALSound.cpk`；安装包只写这两个归档，不同时导入散文件。归档 SHA-256
+  与成员数量均固定校验。Steam 导入时，已有经 SHA-256 验证的归档会直接复用，并跳过对应散文件下载；旧版
+  仅有散文件时仍会复用已核验文件生成归档，不必重复下载。普通启动检查继续兼容旧版散文件和
+  单归档布局；Steam 导入流程才要求并核验这两个新归档。
 - 获取清单访问许可后，启动器并发测试最多 6 个 Steam 候选节点。先用 HTTPS HEAD
   测量响应耗时（最多 4 秒），再按实际下载耗时、负载和最近失败情况选择节点。
   不支持 HEAD 的节点仍可作为 GET 备选；不请求外部测速站，也不重复下载游戏文件来测速。
@@ -73,7 +85,8 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
   一起流式交给已有 JNI 导入器，不在手机额外生成整份 `.pal4data`。没有云档时仍可安装资源。
 - 0.1.33 起，高清 UI 独立于 APK 发版。选择 Steam 游戏数据后，逐文件检查所选存储位置
   `mods/openpal4/gamedatas/ui/` 中的大小和 SHA-256，全部一致时不请求资源服务器。
-  缺失或不一致时优先取 Gitee，失败再取 GitHub；支持断点续传，离线导入和仅存档不触发。
+  缺失或不一致时先取 CNB，传输或校验失败再取 GitHub。支持跨源断点续传，取消后不重试。
+  此资源由 Steam 数据导入单独触发，不依赖 APK 在线更新开关；离线导入和仅存档不触发。
   校验 ZIP 后再安装；已修改的受管文件备份到 PAL4 目录旁的 `OpenPAL4-UI-backup-*`，
   导入失败会尝试还原。不会清空用户额外添加的文件。
 - 进度按下载、校验、写入、安装和清理分段显示。字节读完不代表安装成功；
@@ -102,7 +115,8 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
 `python tools/portable/stage_android_steam.py PREPARED OUT/index --release-dir OUT/release`。
 `launcher/versions/hd-ui.json` 固定版本、归档大小和 SHA-256 及索引 SHA-256。资源变化时
 递增该版本，核对生成器报告的摘要后更新固定值并重跑。将 `OpenPAL4-HD-UI-<版本>.zip`
-上传至两个仓库的 `hd-ui-v<版本>` Release，匿名回读核验后再发布依赖它的 APK。
+上传至 CNB 的 `OpenPAL4/OpenPAL4` 和 GitHub 的 `betesla/OpenPAL4` 的 `hd-ui-v<版本>` Release，
+匿名回读核验后再发布依赖它的 APK。
 不要随旧 APK 一起删除资源包。可设置 `PAL4_TEST_PREVIOUS_ANDROID_APK` 指向内置相同 UI 的
 0.1.32 APK，`PAL4_TEST_HD_INDEX` 指向新生成的 ui.tsv，实测升级不下载。
 发布后可用 `PAL4_TEST_HD_RELEASE` 指向本地发行 ZIP，启用实际下载、摘要与缓存复用测试。
@@ -116,20 +130,21 @@ Android 8、9 首次写入公共下载目录时可能请求存储权限，允许
 
 用上面的 `build` 命令指定 `-Abi arm64-v8a -OfflineInstaller`。
 将产出的 APK、已有安装的 `gamedata` 和带
-`deployment.json` 的高清 UI 目录传给打包脚本。脚本把对白和音效原样合为一个
-`PALSound.cpk`，再用 Android SDK Build Tools 对齐并签名。
+`deployment.json` 的高清 UI 目录传给打包脚本。脚本复用 [DataMaker](../../../tools/portable/PAL4_DATA_PACKAGE.md)
+的纯 Python 打包器，校验 85 个原版 CPK，将对白和音效、音乐分别合为
+`PALSound.cpk`、`Music.cpk`，也可复用已校验的同格式归档。无需外部 CPK 工具。
+最后使用 Android SDK Build Tools 对齐并签名。
 
 ```powershell
 python ./game/ports/android/package_offline_apk.py `
   --base G:/codex-builds/pal4/android-vulkan/app/outputs/apk/debug/app-debug.apk `
   --gamedata I:/Games/original/gamedata --ui H:/PAL4/steamOriginal/ui/rmlui `
   --build-tools H:/PAL4/Tools/android/sdk/build-tools/35.0.0 `
-  --cpk-tool D:/tools/pal4_cpk_tool.exe `
   --keystore "$env:USERPROFILE/.android/debug.keystore" `
   --output G:/codex-builds/pal4/android-vulkan/OpenPAL4-arm64-offline.apk
 ```
 
-首次启动在应用专属目录校验并解包资源，音频只写入一个归档，完成后直接进游戏。设备需同时容纳
+首次启动在应用专属目录校验并解包资源，音频只写入两个归档，完成后直接进游戏。设备需同时容纳
 APK 和解开的资源。已有资源保留原文件，已有存档也继续读取。此打包方式使用本机调试签名，
 供本地试玩。
 
@@ -237,6 +252,7 @@ Android 启动器源码在 [launcher/android](../../../launcher/ports/android)�
   开启，保留原有 mip 层级；UI、特效、点采样和后处理不变。设备不支持时关闭，
   支持但倍数不足时使用硬件上限。ADB 日志中 `PAL4: Display:` 后的 `fps_limit`
   为软件上限（0 表示不限制），`anisotropy` 和 `active` 分别为请求与启用倍数（1 表示关闭）。
+- **渲染缩放**：可选 0.50×、0.67×、0.75×、0.85×、1.00×，默认 1.00×，保存后下次启动生效；缩小场景分辨率以减轻负载。
 - **渲染距离**：可选 1× 到 8× 的整数倍，默认 1×。独立于「游戏 → 场景视距」的远近选择。
   启动器和游戏共用 `pal4_display_settings` 的 `render_distance`；旧配置没有该项时使用 1×。
 
@@ -257,11 +273,13 @@ M03/1、剧情 20600、MC001 的镜头 132（左侧倒树、右侧坡地）。
 Android 13 及以上仅在首次点「更新」且未授权时请求通知权限。拒绝不影响安装；没有通知权限或从尚不支持该授权的旧版升级时，请从桌面打开。
 首次通过启动器更新时，需要在系统里允许 PAL4 安装应用。同包名、同签名覆盖安装会继续使用已有资源和存档。
 
-新构建以公开 Gitee 仓库 `updates` 分支的 `android.json` 判断更新，不查询 Release API。
+正式构建用 `-Ppal4OnlineUpdates=true` 启用更新（默认关闭）。清单、安装包均优先 CNB，
+失败时回退至 GitHub；校验失败可回退，取消不重试。以 `updates` 分支的 `android.json`
+判断更新，不查询 Release API。
 跨版本时按构建号显示各版说明，必要时从 `main` 的 `launcher/versions/android-notes.txt` 补齐。
 APK 从清单指定的安卓 Release 下载。各平台可共用仓库与更新分支，标签和版本独立。
 客户端构建参数、Release 的 `latest.json` 附件及旧端兼容标签见
-[Gitee 更新发布流程](../../../launcher/ports/android/GITEE_RELEASE_UPDATES.md)。
+[安卓更新发布流程](../../../launcher/ports/android/ANDROID_RELEASE_UPDATES.md)。
 
 ### 崩溃报告
 
@@ -359,6 +377,8 @@ B 返回，X 从指令盘发起普通攻击。轻点可直接选择场上的敌�
   战斗选择物品或仙术时，如已放置方向键，仅保留方向、确认和取消等导航键，避免其他按键遮挡列表。
 - 战斗：确认、取消、普攻、连击（仅在连击提示出现时显示）、重复、数字 1–6 对应的六个指令、F1–F3 换人和截图。
   菜单：F1–F7、数字子页、切换、确认、返回和截图。没有额外的场景移动、转镜头或 MOD 管理器按键。
+  商店选项、买卖列表和店内锻冶共用「菜单」布局，无需另配。可添加四向键、确认、返回；
+  锻冶还可用「切换」切换模式。未添加菜单按键时仍使用直接触摸。游戏标题菜单不显示这套按键。
 - F8 截取游戏画面而非安卓悬浮按键。Android 10 起写入相册 Pictures/OpenPAL4；
   较早版本写入应用外部文件夹的 Pictures。
 - 自定义不改变移动摇杆、滑动转镜头、双指缩放或手柄自动隐藏规则。若需与手柄同时使用，
@@ -415,7 +435,7 @@ SDL 可为没有专用映射的设备使用 Android 通用手柄映射。以盖�
 单独限额，不是应用的显存总预算。不要因 Switch 使用最优平铺 UI 而改变
 Android 的线性 UI 路径。更改预算后应在同一台手机比较连续移动和转向长帧，
 而不是把站立时的 FPS 当作跑图表现。
-[冰封琼华派真机对照与测量口径](../../../docs/history/android/共享性能策略与山门实测.md)。
+冰封琼华派真机对照与测量口径（内部资料）。
 
 ## 同机位回归
 
@@ -442,4 +462,4 @@ adb -s emulator-5558 shell run-as org.pal4.port cat files/vk-parity/load/logs/st
 分别完成 0 号档读入 M01/1。x86_64 另测标题触屏进入 Bink 片头和 HOME 热恢复。
 这些结果覆盖指定检查点，手机硬件和 Switch 的同档运行需要各自验证。
 
-旧 GLES/CEGUI 路径的构建说明和历史验收记录已归档至 [Android GLES 历史记录](../../../docs/history/android/ANDROID_GLES_HISTORY.md)，不作为当前 VK 构建和验收指南。
+旧 GLES/CEGUI 路径的构建说明和历史验收记录已归档至 Android GLES 历史记录（内部资料），不作为当前 VK 构建和验收指南。

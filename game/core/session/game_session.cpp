@@ -195,6 +195,10 @@ public:
         if(!host_.scene_objects||!host_.minimap)throw std::logic_error("treasure discovery scene owner unavailable");
         const auto objects=host_.scene_objects->DiscoveryObjects();host_.minimap->UpdateTreasureDiscovery(objects,enabled);
     }
+    void UpdateOreDiscovery(bool enabled)override{
+        if(!host_.scene_objects||!host_.minimap)throw std::logic_error("ore discovery scene owner unavailable");
+        const auto objects=host_.scene_objects->DiscoveryObjects();host_.minimap->UpdateOreDiscovery(objects,enabled);
+    }
     void SetPosition(std::uint32_t id,const std::array<float,3>& p)override{Get(id).position=p;Transform(id);}
     void SetRotation(std::uint32_t id,float yaw)override{Get(id).yaw=yaw;Transform(id);}
     void Attach(std::uint32_t id)override{
@@ -348,8 +352,8 @@ public:
         if(!session.minimap)throw std::logic_error("placement minimap owner is not bound");
         session.minimap->UpdatePlayer(position,rotation);
         if(session.capture_frame_traces){
-            std::ofstream report(session.directory+"/minimap-player-probe.json",std::ios::trunc);session.minimap->WriteReport(report);
-            std::ofstream placement(session.directory+"/minimap-placement-probe.json",std::ios::trunc);session.minimap->WriteReport(placement);
+            session.Probe("minimap-player-probe.json",[&](std::ostream& report){session.minimap->WriteReport(report);});
+            session.Probe("minimap-placement-probe.json",[&](std::ostream& placement){session.minimap->WriteReport(placement);});
         }
     }
     bool HasMovementComponent(std::uint32_t player)const override{return session.controller.State().actor && *session.controller.State().actor==player;}
@@ -510,7 +514,7 @@ public:
     void UpdateGrid(Point3 position,Point3 rotation) override {
         if(!session.minimap)throw std::logic_error("arena ready minimap owner is not bound");
         session.minimap->UpdatePlayer(position,rotation);
-        std::ofstream report(session.directory+"/minimap-player-probe.json",std::ios::trunc);session.minimap->WriteReport(report);
+        session.Probe("minimap-player-probe.json",[&](std::ostream& report){session.minimap->WriteReport(report);});
     }
     std::uint32_t Milliseconds() override {
         return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
@@ -941,7 +945,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     const auto inventory_change=[&session](std::uint32_t id,std::int32_t count,bool hint,bool adding){
         EnsureInventory(session);
         if(adding)session.inventory_services->Add(id,count,hint);else session.inventory_services->Remove(id,count,hint);
-        std::ofstream report(session.directory+"/inventory-probe.json",std::ios::trunc);session.inventory->WriteReport(report);
+        session.Probe("inventory-probe.json",[&](std::ostream& report){session.inventory->WriteReport(report);});
     };
     session.game_services->add_property=[inventory_change](std::uint32_t id,std::int32_t count,bool hint){inventory_change(id,count,hint,true);};
     session.game_services->remove_property=[inventory_change](std::uint32_t id,std::int32_t count,bool hint){inventory_change(id,count,hint,false);};
@@ -982,8 +986,9 @@ void InitializeChapterGameSession(ChapterHost& session) {
             return CameraFollowTarget{player.position,player.rotation,*radii[index],player.auto_seek};
         },[&session](bool enabled){session.players.SetAutoSeek(enabled);});
     const auto report_camera=[&session] {
-        std::ofstream out(session.directory+"/camera-follow-probe.json",std::ios::trunc);
-        out<<"{\"follow\":";session.camera_follow->WriteReport(out);out<<",\"camera\":";WriteGameCameraReport(out,*session.game_camera);out<<'}';
+        session.Probe("camera-follow-probe.json",[&](std::ostream& out){
+            out<<"{\"follow\":";session.camera_follow->WriteReport(out);out<<",\"camera\":";WriteGameCameraReport(out,*session.game_camera);out<<'}';
+        });
     };
     session.game_services->set_camera_mode=[&session,report_camera](unsigned mode,bool sync){session.camera_follow->SetMode(mode,sync);report_camera();};
     session.game_services->flush_camera_tail_yaw=[&session,report_camera]{session.camera_follow->FlushTailYaw();report_camera();};
@@ -996,7 +1001,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     });
     session.camera_frames.open(session.directory+"/camera-frames.jsonl",std::ios::trunc);
     if(!session.camera_frames)throw std::runtime_error("cannot open camera frame evidence");
-    std::remove((session.directory+"/camera-track-probe.json").c_str());
+    session.RemoveProbe("camera-track-probe.json");
     session.game_services->prepare_camera=[&session](const ScriptRequest& request) {
         if(!session.arena)throw std::logic_error("camera prepare requires active arena");
         // Both script 287 and Machine camera11 read GameWorld +8/+12.
@@ -1014,7 +1019,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
         if(!session.global_settings)throw std::logic_error("chapter global settings owner missing");
         session.reward_discovery=std::make_unique<ChapterRewardDiscovery>(*session.inventory,session.player_equipment->Stock(),*session.global_settings,*session.global_snapshot);
     }
-    std::remove((session.directory+"/player-equipment-probe.json").c_str());
+    session.RemoveProbe("player-equipment-probe.json");
     session.game_services->acquire_equipment=[&session](std::uint32_t id,bool show_hint) {
         EnsureInventory(session);
         auto& stock=session.player_equipment->Stock();
@@ -1054,7 +1059,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     };
     session.game_services->add_equipment=[&session](std::int32_t player,std::uint32_t equipment) {
         session.player_equipment->Add(player,equipment);
-        std::ofstream output(session.directory+"/player-equipment-probe.json",std::ios::trunc);session.player_equipment->WriteReport(output);
+        session.Probe("player-equipment-probe.json",[&](std::ostream& output){session.player_equipment->WriteReport(output);});
     };
     const auto stunts=std::make_shared<const OriginalTable>(std::move(database.combat_tables.at("Stunt")));
     session.game_services->set_player_level=[&session,stunts](std::int32_t player,std::int32_t level) {
@@ -1164,7 +1169,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
             (void)std::get<bool>(a[1]); // 原处理器不读取注册的bool；结束等待始终阻塞。
             result=session.npc_actions->End(request.token,std::get<std::string>(a[0]));
         }else result=session.npc_actions->Start(request.token,std::get<std::string>(a[0]),std::get<std::string>(a[1]),std::get<std::int32_t>(a[2]),std::get<bool>(a[3]));
-        std::ofstream report(session.directory+"/npc-action-probe.json",std::ios::trunc);session.npc_actions->WriteReport(report);return result;
+        session.Probe("npc-action-probe.json",[&](std::ostream& report){session.npc_actions->WriteReport(report);});return result;
     };
     session.game_services->npc_blend=[&session](const ScriptRequest& request){
         if(!session.npc_blends)throw std::logic_error("NPC blend requires a loaded scene");
@@ -1200,7 +1205,8 @@ void InitializeChapterGameSession(ChapterHost& session) {
             return session.npc_walks->Start(request.token,name,destination,request.call.system_id==270,wait);
         };
         const auto result=ending?session.npc_walks->End(request.token,name):start();
-        session.npc_walk_frames<<"{\"event\":\""<<(ending?"end":"start")<<"\",\"walk\":";session.npc_walks->WriteReport(session.npc_walk_frames);session.npc_walk_frames<<"}\n"<<std::flush;
+        session.npc_walk_frames<<"{\"event\":\""<<(ending?"end":"start")<<"\",\"walk\":";session.npc_walks->WriteReport(session.npc_walk_frames);session.npc_walk_frames<<"}\n";
+        if(!session.snapshots.Deferred())session.npc_walk_frames.flush();
         return result;
     };
     session.player_turns=std::make_unique<PlayerTurns>(session.players,*session.player_actions);
@@ -1212,7 +1218,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
         const auto result=request.call.system_id==267?session.player_walks->End(request.token,std::get<std::int32_t>(a[0])):
             request.call.system_id==259?session.player_walks->StartCurrent(request.token,{std::get<float>(a[0]),std::get<float>(a[1]),std::get<float>(a[2])},std::get<bool>(a[3])):
             session.player_walks->Start(request.token,std::get<std::int32_t>(a[0]),{std::get<float>(a[1]),std::get<float>(a[2]),std::get<float>(a[3])},std::get<bool>(a[4]),request.call.system_id==260);
-        std::ofstream report(session.directory+"/player-walk-probe.json",std::ios::trunc);session.player_walks->WriteReport(report);return result;
+        session.Probe("player-walk-probe.json",[&](std::ostream& report){session.player_walks->WriteReport(report);});return result;
     };
     session.game_services->player_turn=[&session](const ScriptRequest& request){
         if(!session.player_turns)throw std::logic_error("player turn requires a loaded scene");
@@ -1258,11 +1264,11 @@ void InitializeChapterGameSession(ChapterHost& session) {
             else result=session.player_actions->End(request.token,leader);
         }
         else result=session.player_actions->Start(request.token,std::get<std::int32_t>(args[0]),std::get<std::string>(args[1]),std::get<std::int32_t>(args[2]),std::get<bool>(args[3]));
-        std::ofstream output(session.directory+"/player-action-probe.json",std::ios::trunc);session.player_actions->WriteReport(output,false);return result;
+        session.Probe("player-action-probe.json",[&](std::ostream& output){session.player_actions->WriteReport(output,false);});return result;
     };
     session.system_ui_permissions=std::make_unique<SystemUiPermissions>(session.game_entries);
     const auto report_permissions=[&session] {
-        std::ofstream output(session.directory+"/system-ui-permissions-probe.json",std::ios::trunc);session.system_ui_permissions->WriteReport(output);
+        session.Probe("system-ui-permissions-probe.json",[&](std::ostream& output){session.system_ui_permissions->WriteReport(output);});
     };
     session.game_services->grant_magic=[&session,report_permissions](bool first,bool second) {
         session.system_ui_permissions->GrantMagic(first,second);report_permissions();
@@ -1287,32 +1293,37 @@ void InitializeChapterGameSession(ChapterHost& session) {
     };
     session.game_services->set_angle=[&session](float angle) {
         session.player_rotation->SetCurrentAngle(angle);
-        std::ofstream output(session.directory+"/player-rotation-probe.json",std::ios::trunc);
-        session.player_rotation->WriteReport(output);
-        std::ofstream notifications(session.directory+"/player-notifications-probe.json",std::ios::trunc);
-        session.player_notifications->WriteReport(notifications);
+        session.Probe("player-rotation-probe.json",[&](std::ostream& output){
+            session.player_rotation->WriteReport(output);
+        });
+        session.Probe("player-notifications-probe.json",[&](std::ostream& notifications){
+            session.player_notifications->WriteReport(notifications);
+        });
     };
     session.game_services->set_player_angle=[&session](std::int32_t index,float angle){
         session.player_rotation->SetAngle(index,angle);
-        std::ofstream output(session.directory+"/player-rotation-probe.json",std::ios::trunc);session.player_rotation->WriteReport(output);
-        std::ofstream notifications(session.directory+"/player-notifications-probe.json",std::ios::trunc);session.player_notifications->WriteReport(notifications);
+        session.Probe("player-rotation-probe.json",[&](std::ostream& output){session.player_rotation->WriteReport(output);});
+        session.Probe("player-notifications-probe.json",[&](std::ostream& notifications){session.player_notifications->WriteReport(notifications);});
     };
     session.game_services->ready_arena=[&session](bool restore) {
         if(!session.arena_ready)throw std::logic_error("arena ready requires loaded scene");
         const auto report=[&session] {
-            std::ofstream output(session.directory+"/arena-ready-probe.json",std::ios::trunc);session.arena_ready->WriteReport(output);
+            session.Probe("arena-ready-probe.json",[&](std::ostream& output){session.arena_ready->WriteReport(output);});
         };
         try{if(restore)session.arena_ready->Restore();else session.arena_ready->Run();}catch(...){report();throw;}report();
     };
     session.game_services->object_visible=[&session](std::string_view name,bool visible){
         if(!session.scene_objects)throw std::logic_error("object visibility requires a loaded scene");
-        try{(void)session.scene_objects->SetVisible(name,visible);}catch(...){std::ofstream output(session.directory+"/scene-objects-probe.json",std::ios::trunc);session.scene_objects->WriteReport(output);throw;}
-        std::ofstream output(session.directory+"/scene-objects-probe.json",std::ios::trunc);session.scene_objects->WriteReport(output);
+        const auto report=[&session]{
+            session.Probe("scene-objects-probe.json",[&](std::ostream& output){session.scene_objects->WriteReport(output);});
+        };
+        try{(void)session.scene_objects->SetVisible(name,visible);}catch(...){report();throw;}
+        report();
         if(session.capture_frame_traces){session.scene_effect_capture_remaining=300;session.scene_effect_frames<<"{\"event\":\"visibility\",\"name\":"<<std::quoted(std::string(name))<<",\"visible\":"<<(visible?"true":"false")<<",\"playback\":";session.effect_playback->WriteReport(session.scene_effect_frames);session.scene_effect_frames<<"}\n"<<std::flush;}
     };
     session.game_services->npc_visible=[&session](std::string_view name,bool visible){
         if(!session.scene_npcs)throw std::logic_error("NPC visibility requires a loaded scene");
-        const auto report=[&session]{std::ofstream output(session.directory+"/scene-npcs-probe.json",std::ios::trunc);session.scene_npcs->WriteReport(output,false);};
+        const auto report=[&session]{session.Probe("scene-npcs-probe.json",[&](std::ostream& output){session.scene_npcs->WriteReport(output,false);});};
         try{(void)session.scene_npcs->SetVisible(name,visible);}catch(...){report();throw;}report();
     };
     session.game_services->npc_create=[&session](std::string_view name,std::string_view model,float x,float y,float z){
@@ -1371,12 +1382,14 @@ void InitializeChapterGameSession(ChapterHost& session) {
     };
     session.game_services->set_camera_collision=[&session](bool enabled) {
         session.game_camera->SetCollision(enabled);
-        std::ofstream report(session.directory+"/game-camera-probe.json",std::ios::trunc);
-        WriteGameCameraReport(report,*session.game_camera);
+        session.Probe("game-camera-probe.json",[&](std::ostream& report){
+            WriteGameCameraReport(report,*session.game_camera);
+        });
     };
     const auto report_players=[&session] {
-        std::ofstream report(session.directory+"/player-control-probe.json",std::ios::trunc);
-        WritePlayerReport(report,session.players);
+        session.Probe("player-control-probe.json",[&](std::ostream& report){
+            WritePlayerReport(report,session.players);
+        });
     };
     session.game_services->change_party_membership=[&session,report_players](std::int32_t index,bool adding,bool show_hint) {
         if(!session.player_equipment)throw std::logic_error("party membership owner is not bound");
@@ -1427,11 +1440,12 @@ void InitializeChapterGameSession(ChapterHost& session) {
         LockPlayer(session.players,session.controller,session.scene_ui,services,[&session](std::uint32_t index,std::string_view action) {
             SelectGameAnimation(session,index,action);
         });
-        std::ofstream report(session.directory+"/player-lock-probe.json",std::ios::trunc);
-        report<<"{\"controller\":";WriteControllerReport(report,session.controller);
-        report<<",\"ui\":";WriteSceneUiReport(report,session.scene_ui);
-        report<<",\"monsters_verified_empty\":"<<(session.arena->monsters_verified_empty?"true":"false")
-            <<",\"monster_pursuit_stopped\":"<<(session.arena->monster_pursuit_stopped?"true":"false")<<'}';
+        session.Probe("player-lock-probe.json",[&](std::ostream& report){
+            report<<"{\"controller\":";WriteControllerReport(report,session.controller);
+            report<<",\"ui\":";WriteSceneUiReport(report,session.scene_ui);
+            report<<",\"monsters_verified_empty\":"<<(session.arena->monsters_verified_empty?"true":"false")
+                <<",\"monster_pursuit_stopped\":"<<(session.arena->monster_pursuit_stopped?"true":"false")<<'}';
+        });
     };
     session.game_services->object_action=[&session](const ScriptRequest& request) {
         if(!session.scene_objects)throw std::logic_error("GOB action requires live scene objects");
@@ -1485,7 +1499,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     session.game_services->event_visible=[&session](std::string_view name,bool visible) {
         if(!session.scene_events)throw std::logic_error("EVF visibility requires complete event cache");
         (void)session.scene_events->SetVisible(name,visible);
-        std::ofstream report(session.directory+"/scene-events-probe.json",std::ios::trunc);session.scene_events->WriteReport(report);
+        session.Probe("scene-events-probe.json",[&](std::ostream& report){session.scene_events->WriteReport(report);});
     };
     session.game_services->unlock_player=[&session] {
         if(!session.placement_services)throw std::logic_error("player unlock placement owner is unavailable");
@@ -1493,9 +1507,10 @@ void InitializeChapterGameSession(ChapterHost& session) {
         UnlockPlayer(session.players,session.controller,session.scene_ui,services,[&session](Point3 position,Point3 rotation) {
             session.placement_services->UpdateGrid(position,rotation);
         });
-        std::ofstream report(session.directory+"/player-unlock-probe.json",std::ios::trunc);
-        report<<"{\"controller\":";WriteControllerReport(report,session.controller);
-        report<<",\"ui\":";WriteSceneUiReport(report,session.scene_ui);report<<'}';
+        session.Probe("player-unlock-probe.json",[&](std::ostream& report){
+            report<<"{\"controller\":";WriteControllerReport(report,session.controller);
+            report<<",\"ui\":";WriteSceneUiReport(report,session.scene_ui);report<<'}';
+        });
     };
     session.game_services->get_current_player_position=[&session] {
         return session.players.Prepared()
@@ -1504,9 +1519,10 @@ void InitializeChapterGameSession(ChapterHost& session) {
     session.game_services->set_position=[&session](Point3 position) {
         if(!session.game_placement)throw std::logic_error("player placement requires an active arena");
         const auto report=[&session] {
-            std::ofstream output(session.directory+"/player-placement-probe.json",std::ios::trunc);session.game_placement->WriteReport(output);
-            std::ofstream floor_output(session.directory+"/floor-attributes-probe.json",std::ios::trunc);
-            session.floor_attributes->WriteReport(floor_output);
+            session.Probe("player-placement-probe.json",[&](std::ostream& output){session.game_placement->WriteReport(output);});
+            session.Probe("floor-attributes-probe.json",[&](std::ostream& floor_output){
+                session.floor_attributes->WriteReport(floor_output);
+            });
         };
         try{session.game_placement->SetCurrent(position);}catch(...){report();throw;}
         if(session.player_walks)session.player_walks->CancelForPlacement(session.players.Leader());
@@ -1522,7 +1538,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     session.game_services->set_player_position=[&session](std::int32_t index,Point3 position) {
         if(!session.game_placement)throw std::logic_error("player placement requires an active arena");
         const auto report=[&session] {
-            std::ofstream output(session.directory+"/player-placement-probe.json",std::ios::trunc);session.game_placement->WriteReport(output);
+            session.Probe("player-placement-probe.json",[&](std::ostream& output){session.game_placement->WriteReport(output);});
         };
         try{session.game_placement->Set(index,position);}catch(...){report();throw;}
         if(session.player_walks)session.player_walks->CancelForPlacement(index);
@@ -1539,7 +1555,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     };
     session.game_services->player_visible=[&session](std::int32_t index,bool visible){
         if(!session.player_scene)throw std::logic_error("player visibility requires the actual scene/resource owner");
-        const auto report=[&]{std::ofstream output(session.directory+"/player-scene-probe.json",std::ios::trunc);session.player_scene->WriteReport(output);};
+        const auto report=[&]{session.Probe("player-scene-probe.json",[&](std::ostream& output){session.player_scene->WriteReport(output);});};
         try{(void)session.player_scene->SetVisible(index,visible);}catch(...){report();throw;}report();
     };
     session.game_services->player_emotion=[&session](std::int32_t index,std::string_view name){
@@ -1594,7 +1610,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     };
     session.game_services->current_player_visible=[&session](bool visible){
         if(!session.player_scene)throw std::logic_error("current player visibility requires the actual scene/resource owner");
-        const auto report=[&]{std::ofstream output(session.directory+"/player-scene-probe.json",std::ios::trunc);session.player_scene->WriteReport(output);};
+        const auto report=[&]{session.Probe("player-scene-probe.json",[&](std::ostream& output){session.player_scene->WriteReport(output);});};
         try{(void)session.player_scene->SetCurrentVisible(visible);}catch(...){report();throw;}report();
     };
     session.game_services->monster_blend=[&session](const ScriptRequest& request){
@@ -1622,29 +1638,31 @@ void InitializeChapterGameSession(ChapterHost& session) {
             if(session.arena && session.arena->monsters_verified_empty)return;
             throw std::logic_error("monster hide requires the actual scene gameplay owner");
         }
-        const auto report=[&]{std::ofstream output(session.directory+"/monster-scene-probe.json",std::ios::trunc);session.monster_gameplay->WriteReport(output);};
+        const auto report=[&]{session.Probe("monster-scene-probe.json",[&](std::ostream& output){session.monster_gameplay->WriteReport(output);});};
         try{(void)session.monster_gameplay->SetHide(name,enabled);}catch(...){report();throw;}report();
     };
-    std::remove((session.directory+"/players-probe.json").c_str());
-    std::remove((session.directory+"/player-control-probe.json").c_str());
-    std::remove((session.directory+"/player-lock-probe.json").c_str());
-    std::remove((session.directory+"/player-placement-probe.json").c_str());
-    std::remove((session.directory+"/controller-probe.json").c_str());
-    std::remove((session.directory+"/arena-probe.json").c_str());
+    session.RemoveProbe("players-probe.json");
+    session.RemoveProbe("player-control-probe.json");
+    session.RemoveProbe("player-lock-probe.json");
+    session.RemoveProbe("player-placement-probe.json");
+    session.RemoveProbe("controller-probe.json");
+    session.RemoveProbe("arena-probe.json");
     session.game_services->prepare_players=[&session] {
         session.players.Prepare(session.roles,session.upgrades,[&session](std::string_view model) {
             auto actor=session.arena_source->ReadOriginalActorResource("gamedata\\PALActor\\"+std::string(model)+"\\",model,{},true);
             PrepareActorInstanceRoot(actor);return actor;
         });
         for(std::size_t i=0;i<session.player_distance.size();++i)session.player_distance[i]=std::make_unique<AtomicDistanceInstance>(*session.players.Slots()[i].actor,*session.distance);
-        std::ofstream report(session.directory+"/players-probe.json",std::ios::trunc);
-        WritePlayerReport(report,session.players);
+        session.Probe("players-probe.json",[&](std::ostream& report){
+            WritePlayerReport(report,session.players);
+        });
         session.controller.Shutdown();
         session.controller.Initialize(session.width,session.height,[&session] {
             return session.arena_source->ReadOriginalActorResource("gamedata\\PALObject\\JDumy\\","JDumy");
         });
-        std::ofstream control_report(session.directory+"/controller-probe.json",std::ios::trunc);
-        WriteControllerReport(control_report,session.controller);
+        session.Probe("controller-probe.json",[&](std::ostream& control_report){
+            WriteControllerReport(control_report,session.controller);
+        });
         session.trace<<"NewGame initialized four players and idle controller with original JDumy; no active scene actor"<<std::endl;
     };
     session.sound_services=std::make_unique<SoundServices>(*session.game_services,session.media_generation,[&session](std::string_view path) {
@@ -1664,7 +1682,7 @@ void InitializeChapterGameSession(ChapterHost& session) {
     session.dialog->Prepare();
     session.dialog->BindRandom([&session]{return static_cast<std::int32_t>(session.crt_random.Next15(CrtRandomSite::game));});
     session.dialog_frames.open(session.directory+"/dialog-frames.jsonl",std::ios::trunc);
-    std::remove((session.directory+"/dialog-probe.json").c_str());
+    session.RemoveProbe("dialog-probe.json");
     session.game_arena=std::make_unique<ArenaServices>(*session.dialog);
     if(session.tutorial_ui_available){
         session.tutorial=std::make_unique<TutorialServices>(*session.game_arena,session.tutorial_catalog,session.media_generation,session.settings.tutorials_enabled,[&session](std::uint32_t key){
@@ -1984,8 +2002,8 @@ void LoadChapterArenaCommand(ChapterHost& session,ArenaLoadCommand load,
         // binding ActorControl. The actual action factory creates a missing
         // canonical resource before native selection; no eager control bind.
         if(!saved_scene)EnterLoadedPlayerScene(session,command->world,command->scene,next->description.type);
-        std::ofstream binding_report(session.directory+"/arena-controller-probe.json",std::ios::trunc);WriteControllerReport(binding_report,session.controller);
-        std::ofstream report(session.directory+"/arena-probe.json",std::ios::trunc);WriteArenaReport(report,*next);
+        session.Probe("arena-controller-probe.json",[&](std::ostream& binding_report){WriteControllerReport(binding_report,session.controller);});
+        session.Probe("arena-probe.json",[&](std::ostream& report){WriteArenaReport(report,*next);});
         // Placement borrows movement, which borrows arena geometry. Release
         // those owners before replacing the arena, including failure paths.
         session.scene_interaction.reset();session.free_movement.reset();session.scene_events.reset();session.free_idle={};session.free_control_active=false;
@@ -2079,9 +2097,9 @@ void LoadChapterArenaCommand(ChapterHost& session,ArenaLoadCommand load,
         diagnostics.Phase("scene-owners.npc-upload");
         UploadNpcGraphics(session);
         diagnostics.Phase("scene-owners.probes");
-        {std::ofstream output(session.directory+"/scene-npcs-probe.json",std::ios::trunc);session.scene_npcs->WriteReport(output,false);}
-        {std::ofstream output(session.directory+"/scene-objects-probe.json",std::ios::trunc);session.scene_objects->WriteReport(output);}
-        {std::ofstream output(session.directory+"/arena-source-probe.json",std::ios::trunc);session.arena_source->WriteReport(output);}
+        session.Probe("scene-npcs-probe.json",[&](std::ostream& output){session.scene_npcs->WriteReport(output,false);});
+        session.Probe("scene-objects-probe.json",[&](std::ostream& output){session.scene_objects->WriteReport(output);});
+        session.Probe("arena-source-probe.json",[&](std::ostream& output){session.arena_source->WriteReport(output);});
         session.minimap_absence_verified=false;
         diagnostics.Phase("scene-owners.package-presence");
         {
@@ -2132,10 +2150,10 @@ void LoadChapterArenaCommand(ChapterHost& session,ArenaLoadCommand load,
                     [&session](bool suppress){session.game_movement->SuppressWallStage(suppress);}},
                 &session.game_movement->SecondaryCollision());
             session.scene_events->ActivateAll();
-            std::ofstream output(session.directory+"/scene-events-probe.json",std::ios::trunc);session.scene_events->WriteReport(output);
+            session.Probe("scene-events-probe.json",[&](std::ostream& output){session.scene_events->WriteReport(output);});
         }
-        {std::ofstream output(session.directory+"/scene-collision-probe.json",std::ios::trunc);session.scene_collision->WriteReport(output);}
-        {std::ofstream output(session.directory+"/scene-objects-probe.json",std::ios::trunc);session.scene_objects->WriteReport(output);}
+        session.Probe("scene-collision-probe.json",[&](std::ostream& output){session.scene_collision->WriteReport(output);});
+        session.Probe("scene-objects-probe.json",[&](std::ostream& output){session.scene_objects->WriteReport(output);});
         session.placement_services=std::make_unique<PlacementServices>(session);
         if(std::any_of(session.scene_objects->States().begin(),session.scene_objects->States().end(),[](const auto& object){return object.type==2;})){
             session.local_float_helpers=std::make_unique<MovementSecondaryHelpers>();
