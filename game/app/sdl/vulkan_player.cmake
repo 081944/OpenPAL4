@@ -4,6 +4,7 @@ function(pal4_add_sdl_vulkan_player target)
     set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     target_sources(${target} PRIVATE
         "${src}/main.cpp"
+        "${src}/async_player_log.cpp"
         "${src}/launch_options.cpp"
         "${src}/../../core/saves/save_thumbnail_png.cpp"
         "${src}/../../tests/routes/test_post_combat_route.cpp"

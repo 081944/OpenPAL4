@@ -154,6 +154,9 @@ struct CombatActorStartFactory::Impl {
             owner.motion->Bind(actor,slot,stage);owner.actors.at(actor).motion=true;
             Entry entry(owner,manager,stage,actor,slot,false);pal4::ActorManagerEffectSetup::Initialize(entry.image,slot,entry);
         }
+        void ApplyMonsterEntrySkill(std::uint32_t actor,std::uint32_t skill) override {
+            owner.skills->ApplySelfStatus(actor,skill);
+        }
         void InitializePlayer(CombatPlayerModel&,std::uint32_t actor,std::uint32_t slot,CombatStageEntry& stage) override {
             owner.motion->Bind(actor,slot,stage);owner.actors.at(actor).motion=true;
             Entry entry(owner,manager,stage,actor,slot,true);pal4::ActorManagerEffectSetup::Initialize(entry.image,slot,entry);

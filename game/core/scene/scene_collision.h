@@ -22,6 +22,8 @@ public:
     void RequireReplaceable(std::uint32_t object) const;
     void Replace(std::uint32_t object,std::span<const CollisionTriangle> triangles);
     // The builder captures a fixed pose, valid until replacement/removal.
+    // Installation validates without invoking it; a rejected replacement
+    // leaves the previous builder in place. Snapshots materialize a copy.
     // A conservative world box can reject queries without building its mesh.
     using MeshBuilder=std::function<std::vector<CollisionTriangle>()>;
     void ReplaceDeferred(std::uint32_t object,const std::array<Point3,2>& bounds,MeshBuilder builder);

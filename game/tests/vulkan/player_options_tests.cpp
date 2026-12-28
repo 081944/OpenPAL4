@@ -141,6 +141,15 @@ int main(){
     const int initial=Settings{}.ReduceDistantDetail()?1:0;
     Check(quality.enabled && quality.section=="Display" && quality.label=="画质档" && quality.value==initial &&
         quality.choices==std::vector<std::string>{"完整远景","流畅远景"},"quality defaults and choices");
+    options.PreferSmoothDetail(true);
+    auto smooth=options.Read();
+    Check(options.ReducedDetail() && Row(smooth,"GraphicsQuality").value==1,"launch performance profile");
+    host.settings.reduce_distant_detail_override=false;
+    auto full=options.Read();
+    Check(!options.ReducedDetail() && Row(full,"GraphicsQuality").value==0,"player override beats profile");
+    host.settings.reduce_distant_detail_override.reset();
+    options.PreferSmoothDetail(false);
+    Check(options.ReducedDetail()==bool(initial),"launch default reset");
     auto& resume=Row(rows,"FieldBattleMusicResume");
     Check(resume.enabled && resume.value==0 && resume.section=="Game" &&
         resume.label=="增强功能：野外遇怪后续播场景音乐","field battle music default");

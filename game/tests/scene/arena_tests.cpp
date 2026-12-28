@@ -14,11 +14,13 @@
 #include "core/session/gameplay_crt_random.h"
 #include "core/resources/package.h"
 #include "core/characters/original_animation.h"
+#include "core/characters/actor_dff_source.h"
 #include "core/characters/actor_playback.h"
 #include "core/characters/original_player_data.h"
 #include "core/characters/player_action.h"
 #include "core/characters/monster_player_view.h"
 #include "core/base/gbk.h"
+#include "core/base/performance_policy.h"
 #include <fstream>
 #include <algorithm>
 #include <bit>
@@ -273,6 +275,91 @@ int main(int argc,char** argv){
             roster.EnterScene("Q01","N01");std::ifstream input(std::filesystem::path(argv[2])/"palactor.cpk",std::ios::binary);PackageReader package(input);
             const auto read=[&](std::string_view name)->std::optional<std::vector<std::uint8_t>>{if(!package.Find(name))return {};return package.Read(name);};
             PlayerActions actions(roster,read);
+            {
+                const auto index=roster.Leader();
+                const auto& slot=roster.Slots()[index];
+                auto& actor=*slot.actor;
+                const auto* loader=actor.clip_loader.target<OriginalAnimationLoader>();
+                Check(loader && !loader->store->Resident("C12"));
+                Check(actions.SelectSceneAction(index,"C01"));
+                const std::weak_ptr<const AnimationClip> stand=loader->store->Resident("C01");
+                const std::weak_ptr<const AnimationClip> idle=loader->store->Resident("C12");
+                Check(!idle.expired() && actions.Playback(index)->Action()=="C01");
+                // Check the real mounted index and the separate decoded-storage
+                // budget. Vector capacity (and hence admission) varies by STL.
+                constexpr auto policy=pal4::performance::policy;
+                auto remaining=policy.leaderClipBytes;
+                for(const auto& pinned:{stand,idle}){
+                    const auto clip=pinned.lock();Check(bool(clip));
+                    const auto bytes=OriginalClipStorageBytes(*clip);
+                    Check(bytes<=remaining);remaining-=bytes;
+                }
+                const auto movement=[&](std::string_view name){
+                    const auto member=package.Find(std::string(slot.role.Text("RA_MODEL"))+"\\"+std::string(name)+".anm");
+                    Check(bool(member));
+                    const auto limit=std::max(member->decoded_bytes,member->packed_bytes);
+                    Check(limit>0 && loader->store->CanWarm(name,limit) && !loader->store->CanWarm(name,limit-1));
+                    const std::weak_ptr<const AnimationClip> warmed=loader->store->Resident(name);
+                    bool expected=policy.retainLeaderMovement && limit<=std::min(remaining,policy.leaderMovementWarmBytes);
+                    if(expected){
+                        const auto bytes=OriginalClipStorageBytes(*loader->store->Get(name));
+                        expected=bytes<=remaining;
+                        if(expected)remaining-=bytes;
+                    }
+                    Check(warmed.expired()!=expected);
+                    return warmed;
+                };
+                const auto walk=movement("C02"),run=movement("C03");
+                Check(actions.Playback(index)->Action()=="C01");
+                const auto other=(index+1u)%4u;
+                const auto* inactive=roster.Slots()[other].actor->clip_loader.target<OriginalAnimationLoader>();
+                Check(inactive && actions.SelectSceneAction(other,"C01") && !inactive->store->Resident("C12"));
+                Check(!inactive->store->Resident("C02") && !inactive->store->Resident("C03"));
+                actions.RetireModelPlayback(other);
+                Check(!idle.expired());
+                Check(actions.SelectTaskAction(index,"C12") && !stand.expired());
+                Check(actions.SelectTaskAction(index,"C01") && !idle.expired());
+                actions.RetireModelPlayback(index);
+                Check(stand.expired() && idle.expired() && walk.expired() && run.expired());
+
+                // The first speculative read fails. It must not change the
+                // selected action or suppress the real load and its messages.
+                const auto original=actor.clip_loader;
+                const auto prefix=std::string(slot.role.Text("RA_MODEL"))+"\\";
+                unsigned reads=0;
+                actor.clip_loader=OriginalAnimationLoader{std::make_shared<OriginalAnimationStore>(
+                    actor.dff_source->hierarchy,std::vector<std::string>{"C01","C12"},
+                    [&](std::string_view name){
+                        if(name=="C12" && ++reads==1)throw std::runtime_error("injected idle read failure");
+                        return package.Read(prefix+std::string(name)+".anm");
+                    })};
+                Check(actions.SelectSceneAction(index,"C01") && reads==1 && actions.Playback(index)->Action()=="C01");
+                for(int turn=0;turn<2;++turn){
+                    Check(actions.SelectTaskAction(index,"C12") && actions.Playback(index)->Action()=="C12");
+                    Check(actions.SelectTaskAction(index,"C01"));
+                }
+                Check(reads==2);
+                actions.RetireModelPlayback(index);
+                // A missing size contract must never trigger speculative
+                // movement reads. Normal selections still pin on first use.
+                unsigned walks=0,runs=0;
+                actor.clip_loader=OriginalAnimationLoader{std::make_shared<OriginalAnimationStore>(
+                    actor.dff_source->hierarchy,std::vector<std::string>{"C01","C02","C03"},
+                    [&](std::string_view name){
+                        if(name=="C02")++walks;
+                        if(name=="C03")++runs;
+                        return package.Read(prefix+std::string(name)+".anm");
+                    })};
+                Check(actions.SelectSceneAction(index,"C01") && !walks && !runs);
+                for(int turn=0;turn<2;++turn){
+                    Check(actions.SelectTaskAction(index,"C02") && actions.Playback(index)->Action()=="C02");
+                    Check(actions.SelectTaskAction(index,"C03") && actions.Playback(index)->Action()=="C03");
+                    Check(actions.SelectTaskAction(index,"C01"));
+                }
+                Check(walks==(policy.retainLeaderMovement?1u:2u) && runs==walks);
+                actions.RetireModelPlayback(index);
+                actor.clip_loader=original;
+            }
             for(unsigned i=0;i<4;++i){
                 const auto& slot=roster.Slots()[i];const auto model=slot.role.Text("RA_MODEL");
                 Check(slot.actor->clip_loader && actions.SelectTaskAction(i,"C01"));

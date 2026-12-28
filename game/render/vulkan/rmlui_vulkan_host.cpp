@@ -9,12 +9,12 @@ namespace pal4::vulkan {
 struct RmlVulkanHost::Impl {
     Host& host;std::unique_ptr<Rml::RenderInterface> renderer;pal4::rmlui::HostRuntime runtime;int logicalWidth{},logicalHeight{};
     Impl(Host& h,portable::RenderDevice& device,const std::filesystem::path& vertex,const std::filesystem::path& fragment,
-         std::string assets,const std::string& log,portable::UiReader reader)
-        :host(h),renderer(CreateRmlVulkanRenderer(h,device,vertex,fragment,reader)),runtime(std::move(assets),log,*renderer,std::move(reader)){}
+         std::string assets,rmlui::LogTarget log,portable::UiReader reader)
+        :host(h),renderer(CreateRmlVulkanRenderer(h,device,vertex,fragment,reader)),runtime(std::move(assets),std::move(log),*renderer,std::move(reader)){}
 };
 RmlVulkanHost::RmlVulkanHost(Host& host,portable::RenderDevice& device,const std::filesystem::path& vertex,
-    const std::filesystem::path& fragment,std::string assets,const std::string& log,portable::UiReader reader)
-    :impl_(std::make_unique<Impl>(host,device,vertex,fragment,std::move(assets),log,std::move(reader))){}
+    const std::filesystem::path& fragment,std::string assets,rmlui::LogTarget log,portable::UiReader reader)
+    :impl_(std::make_unique<Impl>(host,device,vertex,fragment,std::move(assets),std::move(log),std::move(reader))){}
 RmlVulkanHost::~RmlVulkanHost()=default;
 Rml::Context& RmlVulkanHost::Context(){return impl_->runtime.Context();}
 void RmlVulkanHost::SetLogicalSize(int width,int height){SetRmlVulkanLogicalSize(*impl_->renderer,width,height);impl_->logicalWidth=width;impl_->logicalHeight=height;}

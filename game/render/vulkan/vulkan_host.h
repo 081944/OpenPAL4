@@ -55,6 +55,12 @@ public:
     // When true, auxiliary passes also rotate through the submission slots
     // and may retain their framebuffer until that slot is acquired again.
     virtual bool queuedShadowPasses() const noexcept { return false; }
+    // A host may defer masks, compute and texture transfers until scene submit.
+    // On acceptance it owns the fence reset and submission, not the objects.
+    // Before reusing either object the caller must drain its pending batch.
+    virtual void BeginShadowMask() { BeginOffscreen(); }
+    virtual bool DeferSceneDependency(VkCommandBuffer,VkFence) { return false; }
+    virtual void FlushDependencyForReuse(VkFence) {}
     virtual GpuTiming LastGpuTiming() const noexcept { return {}; }
     // Optional diagnostics. The writer borrows this host and samples live
     // platform resource usage on each call.

@@ -46,7 +46,7 @@ struct VulkanCombatScreenCatalog::Impl {
                 if(!device.setRenderTarget(previous,error))throw std::runtime_error(error);
             }catch(...){std::string ignored;(void)device.setRenderTarget(previous,ignored);throw;}
         },
-        [this]{target.reset();},
+        [this]{captureFrame=0;target.reset();},
         [this,&system](std::uint32_t handler,std::uint32_t slot){
             auto& memory=system.Memory();
             if(memory.ReadDword(handler)!=0x842240u)throw std::logic_error("unsupported Vulkan combat screen handler");
@@ -110,6 +110,10 @@ void VulkanCombatScreenCatalog::CaptureCurrentFrame(){
     auto& p=*impl_;auto* target=dynamic_cast<VulkanRenderTexture*>(p.target.get());
     if(!p.catalog.Initialized() || !target || !target->hasColorContents())
         throw std::logic_error("combat capture requires an initialized target");
+    // The device also supports independent HUD/scene snapshots in one
+    // frame. Only reject overwriting this catalog's unconsumed capture.
+    if(p.captureFrame && p.captureFrame==p.device.info().framesBegun)
+        throw std::logic_error("combat screen already captured this frame");
     VkFormatProperties source{},destination{};
     vkGetPhysicalDeviceFormatProperties(p.host.physicalDevice(),p.host.format(),&source);
     vkGetPhysicalDeviceFormatProperties(p.host.physicalDevice(),target->colorFormat(),&destination);

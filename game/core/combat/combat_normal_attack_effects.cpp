@@ -147,7 +147,7 @@ struct CombatNormalAttackEffects::Impl final : INormalAttackActorRuntime,
     std::uint32_t InvokePropertySlot(std::uint32_t property,std::uint32_t slot,std::uint32_t actor,std::uint32_t target) override {
         const auto id=Id(actor);auto& chain=skills.Property(id);if(property!=chain.PropertyRoot())throw std::invalid_argument("foreign attack property");
         const std::array args{chain.ActorImage(),target};
-        if(slot==36u)return chain.Forward36(id,args,[&]{skills.NotifyImmunityNormal(id);}).eax;
+        if(slot==36u)return chain.Forward36(id,std::array{chain.ActorImage(),Id(target)},[&]{skills.NotifyImmunityNormal(id);}).eax;
         if(slot==52u)return chain.Forward52(id,args).eax;
         if(slot==56u)return chain.Forward56(id,args).eax;
         throw std::logic_error("unbound normal attack property notification");

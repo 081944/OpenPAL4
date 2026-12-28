@@ -183,7 +183,8 @@ public:
         if (active_ || ended_) { error="frame already active or awaiting presentation"; return false; }
         try {
             renderPass_=VK_NULL_HANDLE;resumedPass_=VK_NULL_HANDLE;framebuffer_=VK_NULL_HANDLE;
-            if(selectedTarget_)host_.BeginOffscreen();
+            if(selectedTarget_ && shadowMask_)host_.BeginShadowMask();
+            else if(selectedTarget_)host_.BeginOffscreen();
             else if (!host_.BeginFrame()) {
 #ifdef __ANDROID__
                 // Android can withdraw the Java Surface before SDL delivers
@@ -303,7 +304,7 @@ public:
     bool Perspective() const {if(!hasCamera_)throw std::logic_error("Vulkan fog camera is not set");return camera_.projection==portable::RenderProjection::perspective;}
     portable::RenderTexture* SelectedTarget() const noexcept {return selectedTarget_;}
     bool ShadowMask() const noexcept {return shadowMask_;}
-    std::array<float,16> ViewProjection() const {
+    const std::array<float,16>& ViewProjection() const {
         if(!hasCamera_)throw std::logic_error("Vulkan camera is not set");
         if(viewProjection_)return *viewProjection_;
         const auto& c=camera_;const auto dot=[&](const auto& a){return a[0]*c.eye[0]+a[1]*c.eye[1]+a[2]*c.eye[2];};
@@ -317,7 +318,7 @@ public:
         std::array<float,16> out{};for(unsigned column=0;column<4;++column)for(unsigned row=0;row<4;++row)
             for(unsigned k=0;k<4;++k)out[column*4+row]+=projection[k*4+row]*view[column*4+k];
         viewProjection_=out;
-        return out;
+        return *viewProjection_;
     }
     void CameraCallbacks(std::function<void(const portable::RenderCamera&)> update,std::function<void()> begin,std::function<void()> end) {
         if(active_||ended_)throw std::logic_error("camera callbacks require an idle frame");
@@ -550,6 +551,16 @@ VkExtent2D ActiveExtent(portable::RenderDevice& device) {
 VkRect2D ActiveViewport(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");return native->Viewport();
 }
+AtomicRasterState ReadAtomicRasterState(portable::RenderDevice& device,bool ui){
+    auto* native=dynamic_cast<Device*>(&device);
+    if(!native)throw std::invalid_argument("render device is not a Vulkan device");
+    AtomicRasterState snapshot{native->Viewport(),native->sceneFogState(),0};
+    if(!ui && !native->ShadowMask() && snapshot.fog.enabled){
+        snapshot.fogMode=static_cast<int>(snapshot.fog.mode);
+        if(snapshot.fogMode && native->Perspective())snapshot.fogMode+=8;
+    }
+    return snapshot;
+}
 VkRect2D ProjectionViewport(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");return native->ProjectionViewport();
 }
@@ -572,6 +583,11 @@ std::array<float,4> CurrentAmbientLight(portable::RenderDevice& device) {
 bool IsShadowMaskPass(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");return native->ShadowMask();
 }
+bool IsMainColorPass(portable::RenderDevice& device) {
+    auto* native=dynamic_cast<Device*>(&device);
+    if(!native)throw std::invalid_argument("render device is not a Vulkan device");
+    return !native->SelectedTarget() && !native->ShadowMask();
+}
 bool IsActiveTarget(portable::RenderDevice& device,const VulkanRenderTexture& texture) {
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");return native->ActiveTarget(texture);
 }
@@ -579,6 +595,9 @@ void SetShadowProjectionDraw(portable::RenderDevice& device,ShadowProjectionDraw
     auto* native=dynamic_cast<Device*>(&device);if(!native)throw std::invalid_argument("render device is not a Vulkan device");native->ShadowDraw(std::move(draw));
 }
 std::array<float,16> CurrentViewProjection(portable::RenderDevice& device) {
+    return CurrentViewProjectionRef(device);
+}
+const std::array<float,16>& CurrentViewProjectionRef(portable::RenderDevice& device) {
     auto* native=dynamic_cast<Device*>(&device);
     if(!native)throw std::invalid_argument("render device is not a Vulkan device");
     return native->ViewProjection();

@@ -950,6 +950,9 @@ int main(int argc,char** argv) {
             players.EnterScene("Q01","N01",1);controller.SelectActor(1,1);
             Check(live.ControlledActor().address==identities[1] && !live.Target(identities[0]).active);
             Check(view.ControlledActor().address==MonsterPlayerView::Token(1) && view.ControlledActor().active && !view.Target(snapshot.address).active);
+            Check(view.RetainedTargetDoubleHeight(snapshot.address)==2.0*(*sphere)[3]);
+            bool bad_retained=false;try{(void)view.RetainedTargetDoubleHeight(snapshot.address+1);}catch(const std::invalid_argument&){bad_retained=true;}
+            Check(bad_retained);
             controller.Shutdown();Check(!view.ControlledActor().address);
         }
         {

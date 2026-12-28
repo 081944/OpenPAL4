@@ -41,7 +41,7 @@ CombatStartOwner::CombatStartOwner(
         if (!slot.inventory_enabled) continue;
         const auto index = static_cast<std::size_t>(&slot - players_.Slots().data());
         if (!bindings_[index].events || !bindings_[index].activation ||
-            bindings_[index].requested_model.empty())
+            slot.role.Text("RA_MODEL").empty())
             throw std::invalid_argument("Combat Start owner requires each active Player's real model and stat owners");
     }
     if (system) manager_events_ = std::make_unique<CombatSystemManagerEvents>(registry_, router_, scheduling_, *system);

@@ -16,6 +16,7 @@
 #include "core/scripting/script.h"
 #include "core/scripting/script_stack.h"
 #include "core/session/game_services.h"
+#include "core/session/session_probe_files.h"
 #include "core/session/jigsaw_puzzle.h"
 #include "core/scripting/time_script.h"
 #include "core/scripting/script_module_cache.h"
@@ -227,6 +228,14 @@ public:
     std::ofstream trace;
     std::string last_diagnostic_error;
     bool capture_frame_traces{true}; // 平台可关闭高频JSONL；原脚本调用与错误日志仍保留。
+    SessionProbeFiles snapshots;
+    template<class Write> void Probe(const char* leaf,Write write){
+        snapshots.Record(directory,leaf,write);
+    }
+    void RemoveProbe(const char* leaf){
+        snapshots.Forget(leaf);
+        std::remove((directory+"/"+leaf).c_str());
+    }
     Scene scene;
     Scene instance_scene;
     std::optional<LevelDefinition> level;

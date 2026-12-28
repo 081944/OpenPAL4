@@ -772,6 +772,7 @@ target_sources(pal4_portable_arena PRIVATE characters/behavior_helper_physics.cp
 target_sources(pal4_portable_arena PRIVATE characters/monster_behavior_tasks.cpp characters/behavior_atomic_dispatcher.cpp characters/pal_behavior_tasks.cpp characters/pal_behavior_class_one.cpp scene/scene_monster_instances.cpp scene/scene_npcs.cpp scene/game_arena_script_character_callbacks.cpp
     scene/game_arena_npc_item_callbacks.cpp objects/base_object_activity.cpp)
 target_sources(pal4_portable_arena PRIVATE scene/scene_interaction.cpp
+    characters/pal_actor_control_dialog.cpp
     characters/pal_actor_control_effect_selector.cpp characters/pal_actor_control_interaction.cpp
     resources/game_section_executor.cpp)
 target_sources(pal4_portable_arena PRIVATE scripting/script_object_action.cpp)
@@ -1193,6 +1194,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_executable(pal4_geometry_queue_order_tests ../tests/graphics/geometry_queue_capture_tests.cpp)
     target_link_libraries(pal4_geometry_queue_order_tests PRIVATE pal4_geometry_queue_order)
     add_test(NAME pal4_geometry_queue_order_contract COMMAND pal4_geometry_queue_order_tests --differential)
+    add_executable(pal4_scene_indexed_queue_tests ../tests/graphics/scene_render_queue_tests.cpp)
+    target_link_libraries(pal4_scene_indexed_queue_tests PRIVATE pal4_geometry_queue_order)
+    add_test(NAME pal4_scene_indexed_queue_contract COMMAND pal4_scene_indexed_queue_tests)
     foreach(contract read_only_bytes_stream texture_pixels)
         add_executable(pal4_${contract}_tests ../tests/core/${contract}_tests.cpp)
         target_include_directories(pal4_${contract}_tests PRIVATE ..)
@@ -1410,6 +1414,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         ../tests/characters/monster_scene_collision_tests.cpp)
     target_link_libraries(pal4_portable_monster_scene_collision_tests
         PRIVATE pal4_portable_monster_graphics pal4_portable_arena)
+    add_executable(pal4_portable_monster_collision_callbacks_tests EXCLUDE_FROM_ALL
+        ../tests/characters/monster_collision_callbacks_tests.cpp)
+    target_link_libraries(pal4_portable_monster_collision_callbacks_tests PRIVATE
+        pal4_portable_monster_graphics pal4_portable_arena pal4_portable_script pal4_portable_original_database)
 
     # Requires caller-supplied original game data; not a data-free CTest.
     add_executable(pal4_portable_arena_source_loading_tests

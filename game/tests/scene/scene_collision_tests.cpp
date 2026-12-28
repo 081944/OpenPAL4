@@ -1,12 +1,14 @@
 #include "core/scene/scene_collision.h"
 #include "core/scene/scene_movement.h"
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <source_location>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 using namespace pal4::portable;
 void Check(bool value,const std::source_location where=std::source_location::current()){if(!value)throw std::runtime_error("scene collision failed at line "+std::to_string(where.line()));}
 std::vector<CollisionTriangle> Wall(float z){return {{{Point3{-100,-100,z},Point3{100,-100,z},Point3{-100,100,z}}},{{Point3{100,-100,z},Point3{100,100,z},Point3{-100,100,z}}}};}
@@ -27,6 +29,50 @@ int main(int argc,char** argv){try{
     Check(Near(delta,{1,0,1})); // 法向修正，切向仍可移动。
     delta={1,0,3};wall.Resolve(upper,lower,delta);Check(Near(delta,{0,0,0})); // 中心线穿墙硬阻挡。
     delta={0,0,-1};wall.Resolve(upper,lower,delta);Check(Near(delta,{0,0,-1}));
+    // Compare the same contacts with and without the index, including exact
+    // tangencies, partial groups, and the seam between two 64-face groups.
+    const auto same=[](const auto& a,const auto& b){
+        return std::memcmp(a.data(),b.data(),a.size()*sizeof(float))==0;
+    };
+    for(unsigned size:{31u,32u,34u,56u,57u,64u,65u,130u,257u}){
+        for(unsigned offset:{0u,7u,8u,32u,63u,64u,127u,128u,size-2}){
+            if(offset+1>=size)continue;
+            std::vector<CollisionTriangle> large(size,Wall(500).front());
+            large[offset]=geometry[0];large[offset+1]=geometry[1];
+            SceneCollision blocked;blocked.Add(CollisionGroup::wall,large);
+            for(float dz:{-1.f,std::nextafter(1.f,0.f),1.f,std::nextafter(1.f,2.f),1.5f,2.f,3.f}){
+                Point3 expected{1,0,dz},actual=expected;
+                auto a=upper,b=lower,c=upper,d=lower;
+                wall.Resolve(a,b,expected);blocked.Resolve(c,d,actual);
+                Check(same(a,c) && same(b,d) && same(expected,actual));
+            }
+        }
+    }
+    // Equidistant walls on different axes may produce different slide normals.
+    // Preserve the original winner in both input orders.
+    for(bool reversed:{false,true}){
+        auto cross=geometry;
+        for(auto& triangle:cross)for(auto& point:triangle.points)std::swap(point[0],point[2]);
+        auto contacts=reversed?cross:geometry;
+        const auto& other=reversed?geometry:cross;
+        contacts.insert(contacts.end(),other.begin(),other.end());
+        std::vector<CollisionTriangle> large(194,Wall(500).front());
+        large[63]=contacts[0];large[64]=contacts[1];large[192]=contacts[2];large[193]=contacts[3];
+        SceneCollision reference,indexed;
+        reference.Add(CollisionGroup::wall,contacts);indexed.Add(CollisionGroup::wall,large);
+        auto a=upper,b=lower;a[0]=b[0]=-2.f;
+        auto c=a,d=b;
+        Point3 expected{1.5f,0,1.5f},actual=expected;
+        reference.Resolve(a,b,expected);indexed.Resolve(c,d,actual);
+        Check(same(a,c) && same(b,d) && same(expected,actual));
+    }
+    {
+        std::vector<CollisionTriangle> malformed(130,Wall(500).front());
+        malformed.back().points[0][0]=std::numeric_limits<float>::quiet_NaN();
+        bool rejected=false;
+        try{wall.Add(CollisionGroup::wall,malformed);}catch(const std::invalid_argument&){rejected=true;}
+        Check(rejected);
+    }
     SceneCollision intri;intri.Add(CollisionGroup::intri,geometry);delta={0,0,4};intri.Resolve(upper,lower,delta);Check(Near(delta,{0,0,0}));
     {
         SceneMovement movement({});

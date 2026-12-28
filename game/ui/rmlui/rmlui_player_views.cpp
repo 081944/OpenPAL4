@@ -196,11 +196,20 @@ public:
     void PointerDown() override {Select(mode_).PointerDown();}
     void PointerUp() override {Select(mode_).PointerUp();}
     void PointerCancel() override {Select(mode_).PointerCancel();}
-    void Reset() override {Select(mode_).Reset();mode_=0;}
+    void Reset() override {Select(mode_).Reset();mode_=0;clickArmed_=false;}
+    void Gamepad(bool held,bool pressed,bool released){
+        // Ice counts completed taps, not a release inherited from the scene
+        // or an earlier attempt. The timing pointer stops on the down edge.
+        if(Visible(1)){
+            if(clickArmed_ && released)KeyUp(28);
+            clickArmed_=held && (clickArmed_ || pressed);
+        }else if(Visible(2) && pressed)KeyDown(28);
+    }
     bool Draw(float elapsed) {return mode_==1?click_.Draw(elapsed):repeat_.Draw(elapsed);}
 private:
     StatusWindow<false> click_;
     StatusWindow<true> repeat_;
+    bool clickArmed_{};
     std::uint32_t mode_{};
     IChapterStatusWindows& Select(std::uint32_t mode) {
         if(mode==1)return click_;
@@ -686,6 +695,13 @@ void RmlChapterUi::PrepareDialog() {
     else views_.PrepareDialogue();
 }
 void RmlChapterUi::PreloadDialogue() { PrepareDialog(); }
+void RmlChapterUi::StatusGamepad(bool held,bool pressed,bool released){
+    views_.impl_->status->Gamepad(held,pressed,released);
+    // A pointer stop can close the page on this very press.
+    host_.input_confirm=held;
+    host_.confirm_pending=false;
+    if(held || released)host_.confirm_suppressed=held;
+}
 void RmlChapterUi::DrawDialog(float elapsed) {
     if(views_.impl_->status->Visible(1) || views_.impl_->status->Visible(2)){
         views_.impl_->hud->Hide();

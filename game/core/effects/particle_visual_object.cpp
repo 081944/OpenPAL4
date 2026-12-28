@@ -615,17 +615,24 @@ bool ParticleVisualObject::EmitParticles(
     if (static_cast<std::int64_t>(active) + requested > limit)
         requested = limit - active;
     std::int32_t reused = 0;
-    for (auto entry = state.ReadWord(160u);
-         entry != state.ReadWord(164u);
-         entry += 4u) {
-        const auto item = runtime.ReadWord(entry);
-        if (runtime.ReadByte(item) == 0u) {
-            InitializeDynamicProperties(state, item, runtime);
-            ++reused;
-            state.WriteWord(208u, state.ReadWord(208u) + 1u);
-            // 646C39/646FE9 test the count only after reviving a slot,
-            // including when jitter made the requested count nonpositive.
-            if (reused >= requested) return true;
+    const auto revive = [&](std::uint32_t item) {
+        InitializeDynamicProperties(state, item, runtime);
+        ++reused;
+        state.WriteWord(208u, state.ReadWord(208u) + 1u);
+        // 646C39/646FE9 test the count only after reviving a slot,
+        // including when jitter made the requested count nonpositive.
+        return reused >= requested;
+    };
+    const auto inactive = runtime.InactiveParticles();
+    if (!inactive.empty() && inactive.size() == state.ReadWord(204u) - state.ReadWord(208u)) {
+        for (const auto item : inactive)
+            if (revive(item)) return true;
+    } else {
+        for (auto entry = state.ReadWord(160u);
+             entry != state.ReadWord(164u);
+             entry += 4u) {
+            const auto item = runtime.ReadWord(entry);
+            if (runtime.ReadByte(item) == 0u && revive(item)) return true;
         }
     }
     for (auto remaining = requested - reused; remaining > 0; --remaining) {

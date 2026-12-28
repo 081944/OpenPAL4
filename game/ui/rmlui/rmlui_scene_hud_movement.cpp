@@ -60,9 +60,7 @@ void BindSceneSkillButton(portable::ControlPageView& page,portable::DialogAssets
     const auto normal=assets.Image("imagesets/zhujiemian_0.imageset",base);
     const auto over=assets.Image("imagesets/zhujiemian_0.imageset",base+"_2");
     page.SetButtonImages("BtnSkill",{normal,over,normal,normal});
-    // ArenaSkillState only implements actions 0 and 1. Keep the other
-    // portraits identifiable, but do not let taps spend rage or throw.
-    page.SetEnabled("BtnSkill",index<2u);
+    page.SetEnabled("BtnSkill",true);
 }
 
 struct RmlSceneHudMovement::Impl final : IMinimapSceneUiRunModeRuntime,
@@ -169,7 +167,7 @@ struct RmlSceneHudMovement::Impl final : IMinimapSceneUiRunModeRuntime,
         if(!ArenaSkillButtonsEnabled()||!Interactive()||!MinimapSceneActive()||!minimap.Presented()||!marker_page->Presented()||
            !marker_page->IsVisible("BtnSkill",true)||!marker_page->IsEnabled("BtnSkill")||!host.arena_skill_state||!host.scene_renderer||!host.interaction_hints)return false;
         const auto leader=host.players.Leader();const auto role=host.players.Slots()[leader].role.Number("ROLE_ID");
-        if(role!=1001u&&role!=1002u)return false;
+        if(role<1001u||role>1004u)return false;
         struct SkillRuntime final:IMinimapSceneUiSkillRuntime {
             portable::ChapterHost& host;std::uint32_t leader,action;std::string text;
             SkillRuntime(portable::ChapterHost& h,std::uint32_t i,std::uint32_t a):host(h),leader(i),action(a){}
@@ -216,7 +214,14 @@ struct RmlSceneHudMovement::Impl final : IMinimapSceneUiRunModeRuntime,
 
     void Sync() {
         portable::profile::Scope stage("hud.scene.sync");
-        if (!Interactive()) { Hide(); return; }
+        if (!Interactive()) {
+#ifdef __SWITCH__
+            Hide(bool(host.arena) && MinimapSceneActive());
+#else
+            Hide();
+#endif
+            return;
+        }
         minimap.Sync(MinimapSceneActive());
         const bool marker_ready=ArenaSkillButtonsEnabled()&&minimap.Presented()&&host.arena_skill_state&&host.arena_signpost_backend&&host.scene_renderer&&host.effect_playback;
         if(marker_ready && !marker_page->Presented()){
@@ -291,12 +296,12 @@ struct RmlSceneHudMovement::Impl final : IMinimapSceneUiRunModeRuntime,
         ReleaseInput();
     }
 
-    void Hide() {
+    void Hide(bool temporary=false) {
         minimap.Sync(false);
         Cancel();
         if(progress)progress->SetCharge(false,0.f);
-        if (page->Presented()) page->SetPresented(false);
-        if (marker_page->Presented()) marker_page->SetPresented(false);
+        rmlui::HideMovementHudControl(*page,temporary);
+        rmlui::HideMovementHudControl(*marker_page,temporary);
         displayed_mode.reset();
         displayed_jump_hint.reset();
         displayed_jump_hint_position.reset();

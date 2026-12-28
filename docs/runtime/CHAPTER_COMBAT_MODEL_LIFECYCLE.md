@@ -6,6 +6,23 @@ The pool constructs each original Actor and its renderer through
 `CreateActorRenderConsumers`; the lifecycle rejects an absent or detached
 native animation producer.
 
+## Player costumes between battles
+
+The platform can survive Q06's `giAllPlayerGarb2()`, the later per-actor
+`giPlayerGarb1(index)` calls and party changes. `CombatRoster::PlayerBinding`
+therefore retains only stat and cache-activation services, never a model ID.
+Both normal and quick Start resolve the slot's live `RA_MODEL` **after**
+source preparation for each battle. `CombatPlayerModel` still compares that
+request with the separately copied combat Role. Do not derive both sides of
+the check from the same record or substitute the original database model.
+
+Run `pal4_combat_actor_start_contract <gamedata>` to exercise one set of
+bindings through 101/103/106 → 102/104/107 → 101/104/106 → 101/103/106.
+The normal path reuses a model pool and checks the activated playback and
+geometry; quick combat copies the same current roles without model children.
+
+## Model pool
+
 The pool resets the playback and original CPU material before calling
 `InitializeFrame`. The lifecycle applies that material to the same renderer
 and resets its canonical resource transform using the shared

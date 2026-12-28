@@ -32,6 +32,10 @@ portable::PlayerSettingOption RenderOption(const char* id,const char* label,cons
 VulkanPlayerOptions::VulkanPlayerOptions(portable::ChapterHost& host,ApplyAudio audio,std::string backend)
     :host_(host),audio_(std::move(audio)),controller_backend_(std::move(backend)){}
 
+bool VulkanPlayerOptions::ReducedDetail() const noexcept {
+    return host_.settings.reduce_distant_detail_override.value_or(prefer_smooth_detail_ || host_.settings.ReduceDistantDetail());
+}
+
 void VulkanPlayerOptions::ConfigureRendering(vulkan::RenderPreferences prefs,
                                              std::function<void(vulkan::RenderPreferences)> save){
     rendering_=prefs.Normalized();
@@ -52,7 +56,7 @@ std::vector<portable::PlayerSettingOption> VulkanPlayerOptions::Read() const {
     const std::vector<std::string> toggle{"关闭","开启"};
     std::vector<portable::PlayerSettingOption> rows{
         {"GraphicsQuality","Display","画质档",{"完整远景","流畅远景"},
-            host_.settings.ReduceDistantDetail()?1:0,bool(host_.settings_store)},
+            ReducedDetail()?1:0,bool(host_.settings_store)},
         {"MusicVolume","Audio","音乐音量",Percent(100),snapshot?Level(snapshot->AudioLevel(0)):100,live_audio,false},
         {"SoundVolume","Audio","音效音量",Percent(100),snapshot?Level(snapshot->AudioLevel(1)):100,live_audio,false},
         {"VoiceEnabled","Audio","剧情配音",toggle,host_.settings.dialogue_voice_enabled?1:0,voice},

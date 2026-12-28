@@ -1,4 +1,5 @@
 #include "original_font_source.h"
+#include "ui/rmlui/host/context_geometry.h"
 #include "ui/rmlui/views/viewport.h"
 #include "ui/rmlui/views/text_window_view.h"
 #include "frame_skin_layers.h"
@@ -79,7 +80,7 @@ public:
         const auto size=context_.GetDimensions();session_.Resize(size.x,size.y);session_.AdvanceTime(elapsed);context_.Update();
     }
     void Draw(float elapsed) override{
-        if(!snapshot_.visible)return;Update(elapsed);context_.Render();
+        if(!snapshot_.visible)return;Update(elapsed);RenderUiContext(context_);
     }
     void Close() override{
         if(!snapshot_.visible)return;

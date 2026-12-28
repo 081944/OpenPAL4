@@ -17,6 +17,9 @@ public:
     void ConfigureVirtualPad(bool force,std::function<void(bool)> save);
     bool ForceVirtualPad() const noexcept { return force_virtual_pad_; }
     explicit VulkanPlayerOptions(portable::ChapterHost&,ApplyAudio audio={},std::string controller_backend={});
+    // The launch profile is a default, not a persistent change to the player's choice.
+    void PreferSmoothDetail(bool enabled) noexcept { prefer_smooth_detail_=enabled; }
+    bool ReducedDetail() const noexcept;
     std::vector<portable::PlayerSettingOption> Read() const;
     void Apply(const std::vector<portable::PlayerSettingOption>&);
 private:
@@ -27,5 +30,6 @@ private:
     bool force_virtual_pad_{};
     std::function<void(bool)> save_virtual_pad_;
     std::string controller_backend_;
+    bool prefer_smooth_detail_{};
 };
 }

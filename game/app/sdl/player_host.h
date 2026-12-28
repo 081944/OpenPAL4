@@ -41,6 +41,9 @@ public:
         std::filesystem::create_directories(root);
     }
     virtual bool Poll(std::ostream&) { return true; }
+    // Slow media can make even a small truncate/write/close stall a frame.
+    // Hosts without a live consumer can keep just the final scene snapshot.
+    virtual bool LiveStatus() const { return true; }
     virtual bool NeedsSdlVideo() const { return true; }
     virtual bool OpenTitleSettingsAtStartup() const { return false; }
     virtual bool ConsumeBackgroundSaveRequest() { return false; }

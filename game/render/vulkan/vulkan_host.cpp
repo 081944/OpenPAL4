@@ -160,6 +160,11 @@ struct SurfaceHost::Impl {
         if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
             throw std::runtime_error("Vulkan surface does not support frame readback");
         info.imageExtent=size; info.imageArrayLayers=1; info.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+#ifdef PAL4_TEST_GPU_SCENE_CAPTURE
+        if(!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+            throw std::runtime_error("GPU scene capture test requires a transfer destination");
+        info.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+#endif
         info.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform=caps.currentTransform;
         // The scene and UI use window coordinates. Identity lets the compositor orient the frame.

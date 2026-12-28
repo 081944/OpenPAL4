@@ -85,7 +85,7 @@ int main(int argc,char** argv) try {
     depthRaster.Draw(geometry,identity);
     unsigned firstSplitCompleted=0;
     SplitFrameForSceneCapture(device,[]{},[&]{++firstSplitCompleted;});
-    platform.Frames().RetainSceneFrame();
+    Check(platform.Frames().RetainSceneFrame(),"retain scene before HUD");
     for(auto& vertex:geometry.vertices)vertex.position[2]=.8f;
     geometry.batches.front().color={1,1,0,1};
     depthRaster.Draw(geometry,identity); // Reuse the pipeline created for the compatible clear pass.
@@ -108,7 +108,7 @@ int main(int argc,char** argv) try {
           "resumed Vulkan pass lost the scene depth or color");
     for(const std::uint8_t red:{32,96,160}){
         Check(device.beginFrame({red,0,0,255},error),error);
-        platform.Frames().RetainSceneFrame();
+        Check(platform.Frames().RetainSceneFrame(),"reuse retained scene while cycling");
         platform.Frames().Present();
         const auto retained=platform.Frames().LatestSceneRgba();
         Check(rgb(retained,400,300)==std::array<std::uint8_t,3>{red,0,0} &&
@@ -136,5 +136,49 @@ int main(int argc,char** argv) try {
     const auto partial=fadePixel(128);
     Check(partial[0]>100 && partial[0]<220 && !partial[1] && !partial[2],"black fade did not blend with the scene");
     Check(fadePixel(0)==std::array<std::uint8_t,3>{255,0,0},"completed fade did not reveal the scene");
+#ifdef PAL4_TEST_GPU_SCENE_CAPTURE
+    if(actual==1){
+        SDL_SetWindowSize(graphics->Window(),1280,720);SDL_PumpEvents();
+        while(SDL_PollEvent(&event))platform.Frames().HandleEvent(event);
+        // Retire both old-size capture slots and check repeated native-size captures.
+        for(int i=0;i<2;++i){
+            Check(device.beginFrame({1,2,3,255},error),error);
+            Check(platform.Frames().RetainSceneFrame(),"allocate resized retained image");
+            platform.Frames().Present();
+        }
+        for(bool combat:{false,true})for(int frame=0;frame<4;++frame){
+            Check(device.beginFrame({192,0,0,255},error),error);
+            const auto active=ActiveViewport(device),projection=ProjectionViewport(device);
+            Check(active.extent.width==1280 && active.extent.height==720 &&
+                  projection.extent.width==1280 && projection.extent.height==720,
+                  "scene and projection must stay at native 720p");
+            depthRaster.Begin();
+            geometry.batches.front().color={0,0,1,1};
+            depthRaster.Draw(geometry,identity);
+            auto drawUi=[&]{
+                Check(ActiveViewport(device).extent.height==720,"HUD is not native 720p");
+                platform.UiFrames().Draw([&]{platform.UiContext().Update();platform.UiContext().Render();});
+            };
+            if(combat)drawUi();
+            Check(platform.Frames().RetainSceneFrame(),"retain native scene");
+            if(!combat)drawUi();
+            platform.Frames().RequestCapture();platform.Frames().Present();
+            const auto finalFrame=platform.Frames().CaptureRgba();
+            // The menu may request the previous scene while already drawing
+            // its own pass. Readback must not submit the active command buffer.
+            Check(device.beginFrame({0,0,0,255},error),error);
+            const auto scene=platform.Frames().LatestSceneRgba();
+            platform.Frames().Present();
+            const std::array<std::uint8_t,3> blue{0,0,255},red{192,0,0},green{0,255,0};
+            Check(rgb(scene,400,300)==blue && rgb(finalFrame,400,300)==blue,"native scene geometry");
+            // (10,12) in the logical capture samples (16,14) on the
+            // 1280x720 target, inside the document's 5..25 px rectangle.
+            Check(rgb(finalFrame,10,12)==green,"native HUD pixel");
+            Check(rgb(scene,10,12)==(combat?green:red),"native retained scene UI ordering");
+            Check(rgb(scene,799,599)==red && rgb(finalFrame,799,599)==red,"native scene edge");
+        }
+        std::cout<<"GPU retained field and combat scenes, native HUD and in-pass menu readback passed\n";
+    }
+#endif
     std::cout<<"Original Q01, animated 101/J08 and RmlUi composed in one Vulkan frame\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
