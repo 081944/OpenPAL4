@@ -102,7 +102,8 @@ int main() {
                 assert(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
     }
     assert(std::string_view(homeItem(HomeAction::Data).title) == dataManager);
-    for (auto field : {qq, github, gitee, "杨东", "我的意中人是个盖世英雄"})
+    assert(std::string_view(cnb) == "https://cnb.cool/OpenPAL4/OpenPAL4");
+    for (auto field : {qq, github, cnb, "杨东", "我的意中人是个盖世英雄"})
         assert(std::string_view(about).find(field) != std::string_view::npos);
     assert(pulse(0) == 0 && pulse(1250) == 255 && pulse(2500) == 0);
     for (unsigned n = 0; n <= 1250; ++n)
