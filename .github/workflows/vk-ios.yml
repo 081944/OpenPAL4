@@ -41,5 +41,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "修复虚拟按键布局编辑器无法点选、拖动按键及轻触退出全屏预览的问题。保留已保存的布局。请沿用原自签工具覆盖安装。"
+      release_notes: "更新服务迁移至 CNB，检查或下载失败时自动回退 GitHub。保留原有游戏数据、设置及存档。请使用原自签工具和签名身份覆盖安装。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

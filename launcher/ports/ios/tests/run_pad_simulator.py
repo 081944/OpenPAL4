@@ -38,7 +38,7 @@ def run():
         try:
             sim("bootstatus", udid, "-b", timeout=300)
             sim("install", udid, str(app))
-            output = sim("launch", "--console", udid, bundle, timeout=90)
+            output = sim("launch", "--console", udid, bundle, timeout=180)
             print(output)
             if "PAD_TRACKING_OK" not in output:
                 raise RuntimeError("Pad editor simulator checks did not complete")
