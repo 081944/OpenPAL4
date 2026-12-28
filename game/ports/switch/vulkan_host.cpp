@@ -118,7 +118,6 @@ struct VulkanHost::Impl {
              const auto begin=presentQueuedMs?portable::profile::Now():0.;
              const auto result=presentFunction(q,&info);
              if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)presented.fetch_add(1,std::memory_order_relaxed);
-#endif
              if(begin){
                  presentElapsedMs=portable::profile::Now()-begin;
                  presentDispatchMs=begin-presentQueuedMs;
@@ -187,7 +186,6 @@ struct VulkanHost::Impl {
          portable::profile::Scope timing("vulkan.queue.present");
          const auto result=D<PFN_vkQueuePresentKHR>("vkQueuePresentKHR")(queue,&info);
          if(result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR)presented.fetch_add(1,std::memory_order_relaxed);
-#endif
          if(result==VK_ERROR_OUT_OF_DATE_KHR || result==VK_SUBOPTIMAL_KHR)needsResize=true;
          else Check(result,"present frame");
          return;

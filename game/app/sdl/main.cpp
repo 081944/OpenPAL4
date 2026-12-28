@@ -3439,7 +3439,6 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         media && !media->PlayingMovie();
                 };
                 const bool gamepadStorySpeed=x && storySpeedAvailable();
-#endif
 #ifdef PAL4_GAME_PANEL
                 const bool storySpeedVisible=storySpeedAvailable();
                 panelControls.PresentStorySpeed(storySpeedVisible);
