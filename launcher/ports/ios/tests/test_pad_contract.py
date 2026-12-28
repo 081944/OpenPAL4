@@ -9,6 +9,16 @@ import pad_spec as pad
 
 
 class PadContract(unittest.TestCase):
+    def test_canvas_overrides_uikit_tracking_selectors(self):
+        # Objective-C accepts Swift-style names as unrelated new methods.
+        ios = Path(__file__).resolve().parents[1]
+        editor = (ios / "pad_editor.mm").read_text(encoding="utf8")
+        canvas = editor.split("@implementation PAL4PadCanvas", 1)[1].split("@end", 1)[0]
+        for stage in ("begin", "continue", "end"):
+            with self.subTest(stage=stage):
+                self.assertRegex(canvas, rf"\b{stage}TrackingWithTouch:\s*\(UITouch\s*\*\)\w+\s+withEvent:")
+        self.assertIn("cancelTrackingWithEvent:", canvas)
+
     def test_checked_in_outputs_are_current(self):
         self.assertTrue(pad.generate(check=True))
 

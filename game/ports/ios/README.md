@@ -4,6 +4,8 @@
 
 面向 iOS 15.0 及以上的 ARM64 真机，启动器支持横竖屏，游戏横屏显示。SDL2 负责窗口和输入，MoltenVK 将现有 Vulkan 渲染接到 Metal。UIKit 的单场景负责[启动器](../apple/README.md)和游戏窗口。当前工程只配置了 `iphoneos`，未接入模拟器。
 
+编辑器回归：在装有 iPad 模拟器的 Xcode 主机上，从仓库根目录运行 `python3 -B launcher/ports/ios/tests/run_pad_simulator.py`。脚本只构建独立的 UIKit 测试应用，使用模拟触点验证三页按键的拖动、边界、保存重载和退出预览，不启动游戏。
+
 ## 配置工程
 
 iOS 单独使用 [ios.txt](../../../launcher/versions/ios.txt) 和 [ios-code.txt](../../../launcher/versions/ios-code.txt)，
@@ -57,6 +59,8 @@ cmake -S game/ports/ios -B build/ios-check -G Ninja \
 | `resources/` | 原版数据和高清 UI，排除在系统备份之外 |
 | `save/` | 本机游戏存档 |
 | `logs/` | 运行日志 |
+
+在启动器的操作设置中打开「编辑布局」，直接按住按键拖动，松手后点击「保存」。探索、战斗、菜单分别保存位置。「全屏预览」中轻触画布回到编辑；「取消」放弃本次修改。
 
 自由探索时，屏幕从左到右分为三个等宽区域。左区按下唤出浮动摇杆，右区滑动转动视角。两指都从中区空白处按下，张开可分档拉近镜头，合拢可拉远；单指轻点仍是点击。手指跨区后仍保持按下时的操作，直到松手。
 

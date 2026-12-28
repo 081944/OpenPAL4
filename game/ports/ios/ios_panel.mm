@@ -134,7 +134,7 @@ bool Enabled(Item item) {
         Stroke(check, 2, 0xff13232d);
     }
 }
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     CGPoint point = [touch locationInView:self];
     UIView *ripple = [[UIView alloc] initWithFrame:CGRectMake(0,0,2,2)];
     ripple.userInteractionEnabled = NO;

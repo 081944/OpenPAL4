@@ -204,7 +204,7 @@ Button Add(NSMutableArray *buttons, int mode, NSString *action, CGSize canvas) {
         [ring stroke];
     }
 }
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     if (_preview) return YES;
     CGPoint p = [touch locationInView:self];
     CGFloat best = CGFLOAT_MAX;
@@ -225,7 +225,7 @@ Button Add(NSMutableArray *buttons, int mode, NSString *action, CGSize canvas) {
     [self setNeedsDisplay];
     return YES;
 }
-- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     if (!_moving) return YES;
     CGPoint p = [touch locationInView:self];
     CGSize area = self.bounds.size;
@@ -241,7 +241,7 @@ Button Add(NSMutableArray *buttons, int mode, NSString *action, CGSize canvas) {
     _moving = NO;
     [self setNeedsDisplay];
 }
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     [self cancelTrackingWithEvent:event];
     if (_preview) [self sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
 }

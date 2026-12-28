@@ -26,9 +26,19 @@ permissions:
   contents: read
 
 jobs:
+  pad-tracking:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise UIKit drag, persistence and preview on iPad Simulator
+        run: python3 -B launcher/ports/ios/tests/run_pad_simulator.py
+
   build:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "同步 Android 启动器，支持横竖屏、分类设置、虚拟按键编辑、后台恢复与存档导出。下载后请用已配置的自签工具安装。"
+      release_notes: "修复虚拟按键布局编辑器无法点选、拖动按键及轻触退出全屏预览的问题。保留已保存的布局。请沿用原自签工具覆盖安装。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}
