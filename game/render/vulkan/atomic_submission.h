@@ -132,7 +132,7 @@ private:
     struct CachedMesh {
         std::weak_ptr<void> lease;
         AtomicMesh mesh;
-#if defined(__ANDROID__) || defined(__SWITCH__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         CachedClip clip;
 #endif
 #ifdef __SWITCH__

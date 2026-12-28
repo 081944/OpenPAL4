@@ -2507,9 +2507,6 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     }
                 }
 #endif
-                const auto statusVisible=[&]{return h.status_windows &&
-                    (h.status_windows->Visible(1) || h.status_windows->Visible(2));};
-                bool statusModalInput=statusVisible();
                 SDL_Event event;
 #ifdef __SWITCH__
                 taps.poll();
@@ -4463,7 +4460,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     // Use the same normal confirm path once per presented frame.
                     if(!autoStoryConfirm && gamepadStorySpeed && !confirm && !back && h.dialog && h.dialog->View().visible)
                         ui.Confirm();
-#if defined(PAL4_GAME_PANEL) || defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
+#ifdef PAL4_GAME_PANEL
                     else if(storyPanelSpeed && !confirm && !back && now>=nextStorySpeedConfirm &&
                             storySpeedAvailable() && h.dialog && h.dialog->View().visible){
                         ui.Confirm();

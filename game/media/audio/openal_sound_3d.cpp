@@ -102,7 +102,7 @@ OpenAlSound3d::OpenAlSound3d(OpenAlDistanceModel model,Result result,OpenAlLoopb
                               ALC_OUTPUT_LIMITER_SOFT,ALC_FALSE,0};
     impl_->context=alcCreateContext(impl_->device,attributes);Require(impl_->context,"OpenAL loopback context unavailable");impl_->Current();
     InitializeOpenAl(model,impl_->buffer_callback);
-    alListenerf(AL_GAIN,0.9f);CheckAl();
+    alListenerf(AL_GAIN,0.9f);CheckAl("alListenerf(gain)",0);
 }
 void OpenAlSound3d::RenderLoopback(std::int16_t* output,int frames) noexcept{impl_->render_samples(impl_->device,output,frames);}
 OpenAlSound3d::~OpenAlSound3d()=default;

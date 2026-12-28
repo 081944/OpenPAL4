@@ -37,7 +37,9 @@ inline bool FeedbackIdentifier(std::string_view value,std::size_t limit) noexcep
 inline void WriteFeedbackSnapshot(std::ostream& output,const FeedbackSnapshot& s) {
     std::ostringstream out;out.imbue(std::locale::classic());
     const auto platform=
+#ifdef __APPLE__
         s.platform==FeedbackPlatform::ios?"ios":s.platform==FeedbackPlatform::macos?"macos":
+#endif
         s.platform==FeedbackPlatform::linux_desktop?"linux":
         s.platform==FeedbackPlatform::android?"android":
         s.platform==FeedbackPlatform::switch_console?"switch":
