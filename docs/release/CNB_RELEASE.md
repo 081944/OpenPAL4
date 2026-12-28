@@ -1,6 +1,6 @@
 # OpenPAL4 主仓库与更新发布
 
-源码主仓库：[CNB OpenPAL4/OpenPAL4](https://cnb.cool/OpenPAL4/OpenPAL4)。[GitHub](https://github.com/betesla/OpenPAL4) 是构建与下载回退仓库。Gitee 只服务过渡前的旧客户端，Switch 停在 0.1.10，不再日常同步。只从公开仓库工作，不从内部工作区推送。
+源码主仓库：[CNB OpenPAL4/OpenPAL4](https://cnb.cool/OpenPAL4/OpenPAL4)。[GitHub](https://github.com/betesla/OpenPAL4) 是构建与下载回退仓库。发布脚本只接受这两个目标。Gitee 仅保留旧客户端使用的历史附件、清单和兼容标签，Switch 停在 0.1.10，不再上传、同步或回读。只从公开仓库工作，不从内部工作区推送。
 
 ## 生产流程
 
@@ -35,8 +35,9 @@ python -B tools/ci/cnb_release.py --channel switch --index dist/latest.json --co
 3. 仅所有指定附件验证通过后，在临时裸库读取最新 `updates` 树，单独修改根目录 `<channel>.json`，保留其他所有文件。禁止倒退、同序号换包或改写同版清单。相同 JSON 无需再提交。并发更新时停止，从新分支头重试；不强推。
 4. 推送后再次核验远端分支头及 `https://cnb.cool/OpenPAL4/OpenPAL4/-/git/raw/updates/<channel>.json` 匿名原文。若此处失败，远端可能已经更新；检查公开内容，等待缓存刷新后重跑原命令，不回滚到旧版。Git 凭据只在远端子进程环境内设置，不改本地 Git 配置。
 
-离线测试（模拟 HTTP 和 Git，不访问远端）：
+离线测试（从仓库根进入下列目录，模拟 HTTP 和 Git，不访问远端）：
 
 ```text
-python -B -m unittest discover -s tools/ci -p test_cnb_release.py
+cd tools/ci
+python -B -m unittest test_cnb_release test_switch_release test_updates.PublicEndpoints
 ```

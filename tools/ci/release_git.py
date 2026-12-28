@@ -6,16 +6,18 @@ import subprocess
 REPO = "betesla/OpenPAL4"
 GITHUB = f"https://github.com/{REPO}.git"
 CNB = "https://cnb.cool/OpenPAL4/OpenPAL4.git"
-GITEE = f"https://gitee.com/{REPO}.git"
+HOSTS = (CNB, GITHUB)  # Primary first; the fallback follows verified publication.
 
 
 def git(*args, remote=None, data=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     github = env.pop("GH_TOKEN", None)
-    gitee = env.pop("GITEE_TOKEN", None)
+    env.pop("GITEE_TOKEN", None)  # Strip obsolete credentials inherited from a legacy release machine.
     cnb = env.pop("CNB_TOKEN", None)
     if remote is not None:
-        user, token = {GITHUB: ("x-access-token", github), GITEE: ("betesla", gitee), CNB: ("cnb", cnb)}[remote]
+        if remote not in HOSTS:
+            raise ValueError("Unknown release host")
+        user, token = ("x-access-token", github) if remote == GITHUB else ("cnb", cnb)
         if not token:
             raise RuntimeError("Missing publishing credential for " + remote)
         auth = base64.b64encode(f"{user}:{token}".encode()).decode()

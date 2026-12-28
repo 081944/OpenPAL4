@@ -121,6 +121,16 @@ jobs:
             python3 launcher/ports/apple/make_update.py ios output/*.ipa \
               --alt-source output/altstore.json
           fi
+          if [[ "$PORT" == ios ]]; then
+            # Check what the user downloads, not just the input asset catalog.
+            clang++ -std=c++17 launcher/ports/apple/tests/packaged_icons.cpp \
+              -framework CoreGraphics -framework CoreFoundation -framework ImageIO -o build/check-icons
+            unzip -q -j output/*.ipa 'Payload/OpenPAL4.app/AppIcon*.png' -d build/icon-check
+            build/check-icons assets/branding/openpal4-ios.png \
+              build/icon-check/AppIcon60x60@2x.png build/icon-check/AppIcon76x76@2x~ipad.png
+          else
+            unzip -p output/*.zip OpenPAL4.app/Contents/Resources/OpenPAL4.icns | cmp assets/branding/openpal4.icns -
+          fi
           cd output
           unzip -tq *.${{ env.EXTENSION }}
           shasum -a 256 *.${{ env.EXTENSION }} | tee -a "$GITHUB_STEP_SUMMARY"

@@ -8,9 +8,8 @@ import re
 import subprocess
 
 from release_assets import verify_public
-from release_git import CNB, GITHUB, git, ref_sha
+from release_git import HOSTS, git, ref_sha
 
-HOSTS = (CNB, GITHUB)
 CHANNEL = "refs/heads/updates"
 PORTS = ("android", "switch", "windows", "linux", "ios", "macos-arm64", "macos-x86_64")
 
@@ -141,8 +140,6 @@ def promote(port, states, info, index):
         if ref_sha(remote, CHANNEL) != commit:
             raise RuntimeError("Updates push not visible on " + remote)
         verify_public(remote, info, index, raw_path="updates/" + name)
-    # Existing Gitee clients stay on their final bridge release. Do not move
-    # their compatibility tags to packages unavailable on that host.
 
 
 def publish_assets(port, states, sha, info, assets):

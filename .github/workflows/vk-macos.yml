@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'assets/branding/openpal4.icns'
       - 'game/**'
       - '!game/ports/**'
       - 'game/ports/cmake/**'
@@ -30,5 +31,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: macos
-      release_notes: "更新服务迁移至 CNB，检查或下载失败时自动回退 GitHub。保留原有游戏数据、设置及存档。请按本机芯片类型使用对应的安装包。"
+      release_notes: "修复 Mac 上仍显示旧照片的问题，Apple Silicon 和 Intel 版统一使用新版「开源仙剑四」图标。请按本机芯片类型选择安装包。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

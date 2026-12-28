@@ -10,8 +10,8 @@ import sys
 import tempfile
 
 from promote_update import HOSTS, publish_assets, newest, port_version, promote, read_channel
-from release_assets import api, verify_public
-from release_git import GITHUB, REPO, git
+from release_assets import github_api, verify_public
+from release_git import REPO, git
 
 ROOT = Path(__file__).resolve().parents[2]
 SWITCH = ROOT / "game/ports/switch"
@@ -79,7 +79,7 @@ def current_parent(channels, expected):
 def release(run_id, directory):
     if not re.fullmatch("[0-9]+", run_id):
         raise ValueError("Invalid run ID")
-    sha = build_sha(api(GITHUB, "actions/runs/" + run_id))
+    sha = build_sha(github_api("actions/runs/" + run_id))
     git("merge-base", "--is-ancestor", sha, "origin/main")
     # A port-only push while the NRO is compiling does not start another Switch
     # build. It must not invalidate this one either. Keep all shared inputs.

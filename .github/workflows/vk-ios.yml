@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'assets/branding/openpal4-ios.png'
       - 'game/**'
       - '!game/ports/**'
       - 'game/ports/cmake/**'
@@ -40,5 +41,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "更新服务迁移至 CNB，检查或下载失败时自动回退 GitHub。保留原有游戏数据、设置及存档。请使用原自签工具和签名身份覆盖安装。"
+      release_notes: "修复 iPhone、iPad 桌面和自签安装源仍显示旧照片的问题，统一使用新版「开源仙剑四」图标。请沿用原自签工具和签名身份覆盖安装，不要卸载旧版。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}
