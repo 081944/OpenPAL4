@@ -5,6 +5,23 @@
 #include <cstdio>
 #include <cstdlib>
 
+#ifdef NDEBUG
+#error Simulator checks must execute all assertions
+#endif
+
+// Use this disposable application's own container. A process can finish
+// before simctl attaches --console, and its exit status is not the app's.
+static NSString *ReportPath(NSString *name) {
+    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:name];
+}
+
+static void Stage(NSString *message) {
+    if (![message writeToFile:ReportPath(@"pad-stage.txt") atomically:YES
+                     encoding:NSUTF8StringEncoding error:nil])
+        std::abort();
+}
+
+
 @interface TestContact : NSObject
 @property(nonatomic) CGPoint point;
 @end
@@ -13,6 +30,7 @@
 @end
 
 static void CheckDrag(int mode, CGSize size) {
+    Stage([NSString stringWithFormat:@"drag mode %d %.0fx%.0f", mode, size.width, size.height]);
     PAL4PadCanvas *canvas = [[PAL4PadCanvas alloc] initWithFrame:CGRectMake(0,0,size.width,size.height)];
     canvas.mode = mode;
     canvas.buttons = Defaults(mode);
@@ -55,8 +73,10 @@ static void CheckDrag(int mode, CGSize size) {
         CheckDrag(mode,CGSizeMake(960,720));
         CheckDrag(mode,CGSizeMake(640,360));
     }
+    Stage(@"preview: create editor");
     PAL4PadEditor *editor = [PAL4PadEditor new];
     [editor loadViewIfNeeded];
+    Stage(@"preview: toggle and tap");
     [editor preview];
     PAL4PadCanvas *canvas = (PAL4PadCanvas *)editor.view.subviews.firstObject;
     assert(canvas.preview);
@@ -64,6 +84,7 @@ static void CheckDrag(int mode, CGSize size) {
     assert([canvas beginTrackingWithTouch:touch withEvent:nil]);
     [canvas endTrackingWithTouch:touch withEvent:nil];
     assert(!canvas.preview);
+    Stage(@"PAD_TRACKING_OK");
     std::puts("PAD_TRACKING_OK");
     std::fflush(stdout);
     std::exit(0);
@@ -72,6 +93,10 @@ static void CheckDrag(int mode, CGSize size) {
 
 int main(int argc,char **argv) {
     @autoreleasepool {
+        if (!std::freopen(ReportPath(@"pad-stderr.txt").fileSystemRepresentation, "w", stderr))
+            return EXIT_FAILURE;
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
+        Stage(@"main: entering UIApplicationMain");
         return UIApplicationMain(argc,argv,nil,NSStringFromClass(PadTestApp.class));
     }
 }
