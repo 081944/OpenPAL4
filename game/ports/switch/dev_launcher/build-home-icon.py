@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'portable'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'tools' / 'portable'))
 from switch_capture_metadata import enable_capture, require_capture
 
 TITLE_ID = '01004f50414c5000'
@@ -33,7 +33,7 @@ def main():
     revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if revision != UPSTREAM or subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain'], text=True).strip():
         raise ValueError('Expected the clean, pinned nx-hbloader source revision')
-    helper_path = Path(__file__).resolve().parents[2] / 'src' / 'ports' / 'switch' / 'build-nsp.py'
+    helper_path = Path(__file__).resolve().parent.parent / 'build-nsp.py'
     spec = importlib.util.spec_from_file_location('nsp_tools', helper_path)
     tools = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tools)
@@ -69,14 +69,7 @@ def main():
     tools.run_wsl(['/opt/devkitpro/tools/bin/nacptool', '--create', 'P4Dev',
                    'OpenPAL4', VERSION, tools.linux_path(control / 'control.nacp')], build, output / 'nacp.log')
     enable_capture(control / 'control.nacp')
-    from PIL import Image, ImageDraw, ImageFont
-    image = Image.new('RGB', (256, 256), '#152736')
-    draw = ImageDraw.Draw(image)
-    for y, label, size, color in ((68, 'PAL4', 61, '#d6eeee'),
-                                   (140, 'DEV', 55, '#59d8af'), (211, 'LAUNCHER', 23, '#d6eeee')):
-        font = ImageFont.truetype('C:/Windows/Fonts/segoeuib.ttf', size)
-        draw.text((128, y), label, font=font, fill=color, anchor='mm')
-    image.save(control / 'icon_AmericanEnglish.dat', format='JPEG', quality=95)
+    tools.icon(control / 'icon_AmericanEnglish.dat')
     tools.run_wsl([tools.linux_path(args.hacbrewpack), '-k', tools.linux_path(args.keys),
                    '--exefsdir', tools.linux_path(exefs), '--controldir', tools.linux_path(control),
                    '--nspdir', tools.linux_path(output / 'nsp'), '--ncadir', tools.linux_path(output / 'nca'),
@@ -114,6 +107,8 @@ def main():
             raise ValueError('Program roundtrip mismatch')
     if tools.sha(output / 'verified-control' / 'control.nacp') != tools.sha(control / 'control.nacp'):
         raise ValueError('NACP roundtrip mismatch')
+    if tools.sha(output / 'verified-control' / 'icon_AmericanEnglish.dat') != tools.sha(control / 'icon_AmericanEnglish.dat'):
+        raise ValueError('Icon roundtrip mismatch')
     capture = require_capture((output / 'verified-control' / 'control.nacp').read_bytes())
     report = dict(package=str(final), title_id=TITLE_ID, target=TARGET, sha256=tools.sha(final),
                   upstream='https://github.com/switchbrew/nx-hbloader', revision=revision,

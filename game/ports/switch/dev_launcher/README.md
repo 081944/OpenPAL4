@@ -1,21 +1,27 @@
 # P4Dev
 
 > 本目录为旧开发工具，不是正式版中文启动器。需要从原 HOME 图标直接进入
-> 中文菜单时，使用 [Switch 玩家版的 HOME 迁移包](../../game/ports/switch/README.md#启动器)。
+> 中文菜单时，使用 [Switch 玩家版的 HOME 迁移包](../README.md#启动器)。
 > 再安装本目录的 NRO 会覆盖该入口、恢复开发工具界面。
+
+本目录是 Switch 平台独有的调试工具，默认构建和发布均不包含 P4Dev。
+游戏端协作控制需显式配置 `-DPAL4_SWITCH_DEV_CONTROL=ON`，仅在可信开发网络使用。
+该选项生成 `vulkan/pal4_vulkan_dev.nro`（OpenPAL4 Dev Player），不作为正式升级包。
+在专门部署 P4Dev 的 SD 卡上，才将它改为下文约定的 `pal4_vulkan.nro` 文件名。
+无需恢复旧菜单也可以用[隔离测试入口](bench/README.md)验证数据导入和采样。
 
 独立的 Switch 开发启动器：接收 PAL4 NRO、流式校验和 SD 读回核验，
 通过 hbmenu 的 `envSetNextLoad` 与 PAL4 交替运行。
 
 完整架构、路径、安装方法、电脑界面、协议和真机验收清单见
-[PAL4 Switch 开发调试台](../portable/pal4_dev_console/README.md)。
+PAL4 Switch 开发调试台（内部资料）。
 
-从仓库根目录运行 `pwsh -File tools/switch_dev_launcher/build-launcher.ps1` 构建 ELF，产物默认写入 `output/switch-dev-launcher`。加上 `-Action nro` 可生成 NRO。
+从仓库根目录运行 `pwsh -File game/ports/switch/dev_launcher/build-launcher.ps1` 构建 ELF，产物默认写入 `output/switch-dev-launcher`。加上 `-Action nro` 可生成 NRO。
 本模块不提供后台进程强制结束能力。
 
 启动器1.1增加 `LAST_ERROR`：游戏因错误返回后仍可通过UDP读取
 `switch/pal4-test/logs/last-recovery.bin`，控制台 `errors` 会自动选择该入口。
-错误恢复条件、测试及限制见[错误恢复说明](../../game/ports/switch/ERROR_RECOVERY.md)。
+错误恢复条件、测试及限制见[错误恢复说明](../ERROR_RECOVERY.md)。
 
 2026-11-12 已从当前源码重新生成1.1 NRO与同Title ID的HOME forwarder NSP，
 整理包在 `H:/PAL4/artifacts/pal4-dev-launcher-20261112/PAL4_Dev_Launcher_1.1_20261112.zip`。
@@ -29,7 +35,7 @@
 
 HOME 图标 1.1 与生成的 launcher NRO 均启用 Automatic 系统录屏。
 必须覆盖安装新版 HOME NSP，才能使该启动入口的录屏权限生效；仅替换 NRO 不够。
-构建、产物路径及真机验证步骤见 [系统录屏说明](../../game/ports/switch/SCREEN_RECORDING.md)。
+构建、产物路径及真机验证步骤见 [系统录屏说明](../SCREEN_RECORDING.md)。
 
 ## 图形界面
 
@@ -49,10 +55,10 @@ LVGL 构建固定使用 9.2.2。若构建环境无法访问 GitHub，可以将
 
 ```powershell
 py -3 -m pip install pyusb libusb-package
-py -3 tools/switch_dev_launcher/p4dev_usb.py <path-to-pal4_vulkan.nro>
+py -3 game/ports/switch/dev_launcher/p4dev_usb.py <path-to-pal4_vulkan.nro>
 ```
 
-用 `py -3 tools/switch_dev_launcher/p4dev_usb.py --probe` 验证电脑能否打开上传接口。
+用 `py -3 game/ports/switch/dev_launcher/p4dev_usb.py --probe` 验证电脑能否打开上传接口。
 Windows 上先使用系统已有的驱动，连接失败时尝试已安装的 UsbDk。
 上传工具只打开 `057E:3000` 下接口类、子类和协议为 `FF:50:34` 的设备。
 DBI 等应用也可能使用相同 VID/PID，应在 P4Dev 首页选择 **USB upload** 再连接。
@@ -63,9 +69,9 @@ P4Dev 1.7 接收单个文件、多文件或目录。通过 `--root pal4` 选择
 `sdmc:/switch/pal4-vulkan/`。目录上传保留子目录关系，只有文件需要传输。
 
 ```powershell
-py -3 tools/switch_dev_launcher/p4dev_usb.py pal4_vulkan.nro
-py -3 tools/switch_dev_launcher/p4dev_usb.py my-mod --root vulkan --path mods/my-mod
-py -3 tools/switch_dev_launcher/p4dev_usb.py file1.dat file2.txt --root pal4
+py -3 game/ports/switch/dev_launcher/p4dev_usb.py pal4_vulkan.nro
+py -3 game/ports/switch/dev_launcher/p4dev_usb.py my-mod --root vulkan --path mods/my-mod
+py -3 game/ports/switch/dev_launcher/p4dev_usb.py file1.dat file2.txt --root pal4
 ```
 
 USB 不检查扩展名或内容格式。包名、shader、UI 和 MOD 由游戏或工具按各自格式

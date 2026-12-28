@@ -52,7 +52,7 @@ endif()
 set_target_properties(pal4_dev_launcher PROPERTIES SUFFIX .elf)
 target_compile_features(pal4_dev_launcher PRIVATE cxx_std_20)
 target_compile_options(pal4_dev_launcher PRIVATE -Wall -Wextra -Werror -ftls-model=local-exec)
-target_include_directories(pal4_dev_launcher PRIVATE ../../game/ports/switch)
+target_include_directories(pal4_dev_launcher PRIVATE ..)
 target_include_directories(pal4_dev_launcher SYSTEM PRIVATE
     "${DEVKITPRO}/libnx/include" "${DEVKITPRO}/portlibs/switch/include")
 target_link_directories(pal4_dev_launcher PRIVATE
@@ -60,8 +60,9 @@ target_link_directories(pal4_dev_launcher PRIVATE
 target_link_libraries(pal4_dev_launcher PRIVATE curl sodium z nx pthread m)
 set(nacp "${CMAKE_CURRENT_BINARY_DIR}/pal4_dev_launcher.nacp")
 set(nro "${CMAKE_CURRENT_BINARY_DIR}/pal4_dev_launcher.nro")
-include(../portable/switch_capture.cmake)
+set(switch_icon "${CMAKE_CURRENT_SOURCE_DIR}/../../../../assets/branding/openpal4.jpg")
+include(../../../../tools/portable/switch_capture.cmake)
 pal4_create_capture_nacp("${nacp}" "P4Dev" "OpenPAL4" "${PAL4_P4DEV_VERSION}")
-add_custom_command(OUTPUT "${nro}" COMMAND "${DEVKITPRO}/tools/bin/elf2nro" "$<TARGET_FILE:pal4_dev_launcher>" "${nro}" "--nacp=${nacp}" DEPENDS pal4_dev_launcher "${nacp}" VERBATIM)
+add_custom_command(OUTPUT "${nro}" COMMAND "${DEVKITPRO}/tools/bin/elf2nro" "$<TARGET_FILE:pal4_dev_launcher>" "${nro}" "--nacp=${nacp}" "--icon=${switch_icon}" DEPENDS pal4_dev_launcher "${nacp}" "${switch_icon}" VERBATIM)
 # NRO is opt-in, honoring the project's manual-only NRO build policy.
 add_custom_target(pal4_dev_launcher_nro DEPENDS "${nro}")
