@@ -76,12 +76,12 @@ def run():
             print("Booting new simulator", flush=True)
             sim("bootstatus", udid, "-b", timeout=540)
             print("Installing PadTest", flush=True)
-            sim("install", udid, str(app), timeout=90)
-            documents = Path(sim("get_app_container", udid, bundle, "data", timeout=30)) / "Documents"
+            sim("install", udid, str(app), timeout=300)
+            documents = Path(sim("get_app_container", udid, bundle, "data", timeout=120)) / "Documents"
             if not documents.is_absolute() or (documents / "pad-stage.txt").exists():
                 raise RuntimeError("Expected an empty, fresh PadTest data container")
             print("Launching PadTest", flush=True)
-            print(sim("launch", udid, bundle, timeout=180), flush=True)
+            print(sim("launch", udid, bundle, timeout=300), flush=True)
             await_checks(documents)
         except Exception as error:
             if isinstance(error, subprocess.TimeoutExpired) and error.stdout:
