@@ -39,7 +39,7 @@ int main(int argc, char **argv) try {
     fs::create_directories("romfs:");
     fs::copy(argv[1], "romfs:/certs", fs::copy_options::recursive);
     std::ofstream(path) << "placeholder";
-    Client old("betesla/OpenPAL4", "0.1.2", path);
+    Client old("0.1.2", path);
     if (!old.startCheck())
         throw std::runtime_error("check not started");
     const auto update = waitFor(old, Phase::available);
@@ -52,7 +52,7 @@ int main(int argc, char **argv) try {
     std::getline(std::ifstream("nextload.txt"), next);
     if (next != path || fs::file_size(path) != update.total || fs::file_size(path + ".previous.0") != 11)
         throw std::runtime_error("Invalid install or handoff path");
-    Client current("betesla/OpenPAL4", argv[2], path);
+    Client current(argv[2], path);
     if (!current.startCheck() || waitFor(current, Phase::up_to_date).versionName != argv[2])
         throw std::runtime_error("Unexpected version after installation");
     std::cout << "Live channel OK: " << update.versionName << ", bytes=" << update.total << '\n';

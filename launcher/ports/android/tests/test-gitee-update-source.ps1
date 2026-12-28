@@ -7,13 +7,13 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) ('openpal4-gitee-test-' + [Guid]
 New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
     $buildConfig = Join-Path $scratch 'BuildConfig.java'
-    'package org.pal4.port; class AndroidLauncherActivity {} public final class BuildConfig { public static final int VERSION_CODE = 6; public static final String VERSION_NAME = "test"; public static final String GITEE_RELEASE_REPO = ""; }' |
+    'package org.pal4.port; class AndroidLauncherActivity {} public final class BuildConfig { public static final int VERSION_CODE = 6; public static final String VERSION_NAME = "test"; public static final boolean ONLINE_UPDATES = false; }' |
         Set-Content -Encoding ascii -LiteralPath $buildConfig
     $src = Join-Path $PSScriptRoot '../java/org/pal4/port'
     $client = Join-Path $src 'AndroidUpdateClient.java'
     $restart = Join-Path $src 'AndroidUpdateRestart.java'
     $test = Join-Path $PSScriptRoot 'AndroidUpdateGiteeContract.java'
-    $sources = @($buildConfig, $client, "$src/AndroidUpdateNotes.java", $restart, $test)
+    $sources = @($buildConfig, $client, "$src/UpdateSources.java", "$src/AndroidUpdateNotes.java", $restart, $test)
     if ($NativeLibraryDir) {
         $storage = Join-Path $PSScriptRoot '../../../../game/ports/android/app/src/main/java/org/pal4/port/GameDataDirectory.java'
         $sources += @("$src/LauncherFlow.java", $storage, "$src/UserDataPackage.java",
@@ -22,7 +22,7 @@ try {
     & $javac -encoding UTF-8 -cp $AndroidJar -d $scratch @sources
     if ($LASTEXITCODE) { throw 'Host Java compile failed' }
     & $java -cp ($scratch + [IO.Path]::PathSeparator + $AndroidJar) org.pal4.port.AndroidUpdateGiteeContract
-    if ($LASTEXITCODE) { throw 'Gitee URL contract failed' }
+    if ($LASTEXITCODE) { throw 'CNB/GitHub update contract failed' }
     if ($NativeLibraryDir) {
         $cp = $scratch + [IO.Path]::PathSeparator + $AndroidJar
         & $java "-Djava.library.path=$NativeLibraryDir" -cp $cp org.pal4.port.AndroidUpdateGiteeContract --native

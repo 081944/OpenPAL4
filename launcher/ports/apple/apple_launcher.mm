@@ -247,7 +247,7 @@ void CopyGroup() {
     BOOL _uploading, _overwrite, _saves, _withSaves, _picking, _crash;
     int _lastButtons, _percent;
     NSTimer *_timer;
-    NSURLSessionTask *_task;
+    id<PAL4UpdateRequest> _task;
     NSDictionary *_asset;
     NSURL *_report;
 #ifndef PAL4_IOS
@@ -1018,8 +1018,7 @@ void CopyGroup() {
     if(manual)SetText(_message,@"正在检查更新…");
     [self refresh];
     __weak PAL4Launcher *weak=self;
-    _task=pal4::apple::UpdateTask(nil, ^(NSURL *file, NSInteger status) {
-        NSDictionary *manifest=file?pal4::apple::ReadManifest(file,pal4::apple::UpdatePlatform):nil;
+    _task=pal4::apple::UpdateTask(nil, ^(NSURL *file, NSDictionary *manifest, NSInteger status) {
         NSInteger installed=[NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] integerValue];
         dispatch_async(dispatch_get_main_queue(), ^{
             PAL4Launcher *owner=weak;
@@ -1064,9 +1063,9 @@ void CopyGroup() {
     if(!asset || self.busy || !_flow.BeginDownload())return;
     _percent=0;SetText(_title,@"正在下载更新  ·  0%");[self refresh];
     __weak PAL4Launcher *weak=self;
-    _task=pal4::apple::UpdateTask(asset, ^(NSURL *file, NSInteger status) {
+    _task=pal4::apple::UpdateTask(asset, ^(NSURL *file, NSDictionary *verified, NSInteger status) {
         NSURL *result=nil;
-        if(file && pal4::apple::VerifyDownload(file,asset)){
+        if(file && verified){
             NSURL *folder=[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
             folder=[folder URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
             NSURL *target=[folder URLByAppendingPathComponent:asset[@"file"]];
@@ -1086,7 +1085,7 @@ void CopyGroup() {
             owner->_flow.FinishDownload();
             [owner home];
             SetText(owner->_message,@"已验证安装包，请手动完成安装。");
-            pal4::ios::PresentSelfSignedUpdate(owner,owner->_buttons[NewVersion],result,asset);
+            pal4::ios::PresentSelfSignedUpdate(owner,owner->_buttons[NewVersion],result,verified);
             owner->_flow.CancelInstall();
 #else
             // Keep the launcher busy through staging and the atomic handoff:

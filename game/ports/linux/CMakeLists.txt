@@ -68,8 +68,20 @@ else()
     target_link_libraries(pal4-linux-vulkan PRIVATE PkgConfig::FEEDBACK_CURL OpenSSL::Crypto)
     configure_file(../../../launcher/ports/linux/port_version.py.in "${CMAKE_CURRENT_BINARY_DIR}/port_version.py" @ONLY)
     install(PROGRAMS ../../../launcher/ports/linux/launch.py DESTINATION . RENAME OpenPAL4)
+    # Existing Linux installations reject archives with unrecognized files.
+    # Ship the generated source policy inside the already-allowed updater.
+    set(updater_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../launcher/ports/linux")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${updater_dir}/linux_update.py" "${updater_dir}/update_sources.py")
+    file(READ "${updater_dir}/linux_update.py" updater)
+    file(READ "${updater_dir}/update_sources.py" policy)
+    string(REPLACE "from update_sources import manifests, assets" "${policy}" bundled_updater "${updater}")
+    if(bundled_updater STREQUAL updater)
+        message(FATAL_ERROR "Linux update policy was not embedded")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/linux_update.py" "${bundled_updater}")
     install(FILES ../../../launcher/ports/linux/desktop.py ../../../launcher/ports/linux/home_ui.py
-        ../../../launcher/ports/linux/linux_update.py
+        "${CMAKE_CURRENT_BINARY_DIR}/linux_update.py"
         ../../../launcher/ports/linux/hd_ui.py ../../../launcher/versions/hd-ui.json DESTINATION .)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/port_version.py" DESTINATION .)
     install(FILES ../../../tools/portable/pal4_data_package.py ../../../tools/portable/pal4_original_cpks.py

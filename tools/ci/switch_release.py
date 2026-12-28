@@ -9,9 +9,9 @@ import subprocess
 import sys
 import tempfile
 
-from promote_update import HOSTS, bridge, newest, port_version, promote, read_channel
-from release_assets import api, publish, verify_public
-from release_git import GITEE, GITHUB, REPO, git, ref_sha
+from promote_update import HOSTS, publish_assets, newest, port_version, promote, read_channel
+from release_assets import api, verify_public
+from release_git import GITHUB, REPO, git
 
 ROOT = Path(__file__).resolve().parents[2]
 SWITCH = ROOT / "game/ports/switch"
@@ -103,7 +103,6 @@ def release(run_id, directory):
         if done:
             for remote in HOSTS:
                 verify_public(remote, published, index, raw_path="updates/switch.json")
-            bridge("switch", published, index)
         else:
             # Before forwarding the existing update ref, re-check each
             # release's own latest.json without modifying either release.
@@ -113,24 +112,12 @@ def release(run_id, directory):
                 verify_public(remote, published, index)
             promote("switch", channels, published, index)
         return
-    # A mirror failure must never create a tag not present on Gitee main.
-    git("fetch", "--no-tags", GITEE, "refs/heads/main", remote=GITEE)
-    git("merge-base", "--is-ancestor", sha, "FETCH_HEAD")
     subprocess.run(["gh", "run", "download", run_id, "-R", REPO, "-n",
                     "OpenPAL4-VK-switch-" + sha, "-D", str(directory)], check=True,
-                   env={k: v for k, v in os.environ.items() if k != "GITEE_TOKEN"})
+                   env={k: v for k, v in os.environ.items() if k not in ("GITEE_TOKEN", "CNB_TOKEN")})
     notes = (SWITCH / "release-notes.txt").read_text(encoding="utf8").rstrip("\n")
     manifest, assets = validate(directory, expected, notes)
-    tag = "refs/tags/" + manifest["tag"]
-    existing = [ref_sha(remote, tag) for remote in HOSTS]
-    if any(old and old != sha for old in existing):
-        raise ValueError("Version tag already bound to a different commit")
-    for remote, old in zip(HOSTS, existing):
-        if not old:
-            git("push", "--no-follow-tags", remote, f"{sha}:{tag}", remote=remote)
-        publish(remote, sha, manifest, assets)
-        for file in assets:
-            verify_public(remote, manifest, file)
+    publish_assets("switch", channels, sha, manifest, assets)
     promote("switch", channels, manifest, directory / "latest.json")
     print("Both channels verified:", manifest["tag"], sha)
 

@@ -257,11 +257,13 @@ M03/1、剧情 20600、MC001 的镜头 132（左侧倒树、右侧坡地）。
 Android 13 及以上仅在首次点「更新」且未授权时请求通知权限。拒绝不影响安装；没有通知权限或从尚不支持该授权的旧版升级时，请从桌面打开。
 首次通过启动器更新时，需要在系统里允许 PAL4 安装应用。同包名、同签名覆盖安装会继续使用已有资源和存档。
 
-新构建以公开 Gitee 仓库 `updates` 分支的 `android.json` 判断更新，不查询 Release API。
+正式构建用 `-Ppal4OnlineUpdates=true` 启用更新（默认关闭）。清单、安装包均优先 CNB，
+失败时回退至 GitHub；校验失败可回退，取消不重试。以 `updates` 分支的 `android.json`
+判断更新，不查询 Release API。
 跨版本时按构建号显示各版说明，必要时从 `main` 的 `launcher/versions/android-notes.txt` 补齐。
 APK 从清单指定的安卓 Release 下载。各平台可共用仓库与更新分支，标签和版本独立。
 客户端构建参数、Release 的 `latest.json` 附件及旧端兼容标签见
-[Gitee 更新发布流程](../../../launcher/ports/android/GITEE_RELEASE_UPDATES.md)。
+[安卓更新发布流程](../../../launcher/ports/android/GITEE_RELEASE_UPDATES.md)。
 
 ### 崩溃报告
 

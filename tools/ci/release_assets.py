@@ -1,4 +1,4 @@
-"""Stage identical release assets on GitHub and Gitee and verify public downloads."""
+"""Stage identical release assets on CNB and GitHub and verify public downloads."""
 import hashlib
 import http.client
 import json
@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from release_git import GITHUB, GITEE, REPO
+from release_git import CNB, GITHUB, GITEE, REPO
 
 API = {GITHUB: "https://api.github.com", GITEE: "https://gitee.com/api/v5"}
 
@@ -76,12 +76,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def publish(remote, sha, manifest, assets):
     """Never overwrite attachments. A retry completes missing files on the same tag."""
     tag = manifest["tag"]
-    title = "OpenPAL4 Switch " + manifest["versionName"]
-    body = (manifest["releaseNotes"] + "\n\n"
+    platform = manifest.get("platform", tag.split("-v")[0])
+    title = "OpenPAL4 " + platform.capitalize() + " " + manifest["versionName"]
+    body = (manifest.get("releaseNotes", "") + "\n\n"
             "已安装：在启动器选择右上角的下载图标（旧版选择「检查更新」），下载并确认安装。\n"
             "首次安装：将 .nro 改名为 pal4_vulkan.nro，放在 sdmc:/switch/pal4-vulkan/，"
             "从 hbmenu 打开并导入自己制作的 .pal4data。不含原版游戏资源。\n\n"
             "Source: " + sha)
+    if platform != "switch":
+        body = manifest.get("releaseNotes", "") + "\n\nSource: " + sha
+    if remote == CNB:
+        from cnb_release import Client, publish_release
+        return publish_release(Client(os.environ["CNB_TOKEN"]), tag, sha, assets, name=title, body=body)
     info = dict(tag_name=tag, name=title, body=body, target_commitish=sha)
     release = api(remote, "releases/tags/" + tag, missing_ok=True)
     if not release:
@@ -131,6 +137,8 @@ class PublicDownload(urllib.request.HTTPRedirectHandler):
         if self.raw_path is not None:
             allowed = (self.remote == GITEE and parsed.netloc == "raw.giteeusercontent.com" and
                        parsed.path == f"/{REPO}/raw/{self.raw_path}")
+        elif self.remote == CNB:
+            allowed = parsed.netloc == "asset.cnb.cool" and parsed.path.startswith("/assets/")
         elif self.remote == GITHUB:
             allowed = parsed.netloc == "release-assets.githubusercontent.com"
         else:
@@ -146,7 +154,10 @@ class PublicDownload(urllib.request.HTTPRedirectHandler):
 
 def verify_public(remote, manifest, file, *, raw_path=None):
     base = remote.removesuffix(".git")
-    if raw_path:
+    if remote == CNB:
+        url = base + "/-/" + ("git/raw/" + raw_path if raw_path else
+                              f"releases/download/{manifest['tag']}/{file.name}")
+    elif raw_path:
         url = (base + "/raw/" + raw_path if remote == GITEE else
                f"https://raw.githubusercontent.com/{REPO}/{raw_path}")
     else:

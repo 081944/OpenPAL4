@@ -1,5 +1,6 @@
 #include "launcher/ports/windows/launcher.h"
 #include "launcher/ports/windows/jobs.h"
+#include "launcher/core/update/update_sources.h"
 #include "launcher/ports/windows/crash.h"
 #include "launcher/ports/windows/paint.h"
 #include "theme_profile.h"
@@ -114,17 +115,67 @@ void TestThemePreferences() {
         throw std::runtime_error("invalid preference saved");
 }
 
+void TestUpdateSources(const fs::path &root) {
+    using update::TrustedRedirect;
+    const auto manifests = pal4::launcher::updates::Manifests("windows");
+    const auto cnb = Wide(manifests[0]);
+    const auto github = L"https://github.com/betesla/OpenPAL4/releases/download/windows-v1.0.0/OpenPAL4-test.zip";
+    const auto cdn = L"https://asset.cnb.cool/a?sig=test";
+    const auto assets = L"https://release-assets.githubusercontent.com/a?sig=test";
+    if (!TrustedRedirect(cnb, cdn) || !TrustedRedirect(github, assets) ||
+        !TrustedRedirect(github, L"https://objects.githubusercontent.com/a") ||
+        TrustedRedirect(cnb, assets) || TrustedRedirect(github, cdn) ||
+        TrustedRedirect(Wide(manifests[1]), assets) ||
+        TrustedRedirect(cnb, L"http://asset.cnb.cool/a") ||
+        TrustedRedirect(cnb, L"https://asset.cnb.cool.evil.test/a") ||
+        TrustedRedirect(cnb, L"https://user@asset.cnb.cool/a") ||
+        TrustedRedirect(cnb, L"https://asset.cnb.cool/a#fragment") ||
+        TrustedRedirect(cnb, L"https://asset.cnb.cool:444/a"))
+        throw std::runtime_error("Windows redirect escaped the selected update origin");
+
+    Worker worker;
+    using Bytes = std::vector<unsigned char>;
+    const std::string json = R"({"platform":"windows","versionName":"1.0.0","tag":"windows-v1.0.0","file":"OpenPAL4-test.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
+    std::vector<std::string> calls;
+    auto check = update::Check(worker, [&](const auto &url, auto, const auto &, const auto &) {
+        calls.push_back(url);
+        return calls.size() == 1 ? Bytes{'!'} : Bytes(json.begin(), json.end());
+    });
+    if (!check.available || calls != std::vector<std::string>(manifests.begin(), manifests.end()))
+        throw std::runtime_error("invalid primary manifest did not fall back");
+    const auto mirrors = pal4::launcher::updates::Assets(check.manifest.tag, check.manifest.file);
+    calls.clear();
+    auto download = update::Download(check.manifest, worker, [&](const auto &url, auto, const auto &sink, const auto &) {
+        calls.push_back(url);
+        if (worker.done)
+            throw std::runtime_error("retry retained partial progress");
+        sink(reinterpret_cast<const unsigned char *>(calls.size() == 1 ? "bad" : "abc"), 3);
+        return Bytes{};
+    }, root);
+    if (calls != std::vector<std::string>(mirrors.begin(), mirrors.end()) ||
+        download.staged != root / check.manifest.file || fs::file_size(download.staged) != 3)
+        throw std::runtime_error("Windows update did not reverify mirror payload");
+    fs::remove(download.staged);
+    calls.clear();
+    bool stopped = false;
+    try {
+        (void)update::Download(check.manifest, worker, [&](const auto &url, auto, const auto &sink, const auto &) {
+            calls.push_back(url);
+            worker.cancelled = true;
+            sink(reinterpret_cast<const unsigned char *>("a"), 1);
+            return Bytes{};
+        }, root);
+    } catch (const std::runtime_error &) {
+        stopped = true;
+    }
+    if (!stopped || calls.size() != 1 || !fs::is_empty(root))
+        throw std::runtime_error("cancelled Windows download retried or left a partial file");
+}
+
 int main() {
     TestHomeCommands();
     TestPaint();
     TestThemePreferences();
-    const std::wstring repo = L"test/OpenPAL4", host = L"raw.giteeusercontent.com";
-    const auto path = ManifestPath(repo);
-    if (path != L"/test/OpenPAL4/raw/updates/windows.json" || !TrustedManifestRedirect(repo, host, path) ||
-        TrustedManifestRedirect(repo, L"example.com", path) ||
-        TrustedManifestRedirect(repo, host, L"/test/OpenPAL4/raw/updates/ios.json") ||
-        TrustedManifestRedirect(repo, host, ManifestPath(L"other/OpenPAL4")))
-        throw std::runtime_error("Windows update manifest must stay on its repository and channel");
     const auto about = AboutHeading("9.8.7", "1.2.3", "2026-12-23", "deadbeef");
     if (PlatformVersion("1.2.3") != "Windows(1.2.3)" || about.find("核心 9.8.7") == std::string::npos ||
         about.find("Windows(1.2.3)") == std::string::npos)
@@ -137,6 +188,7 @@ int main() {
         fs::temp_directory_path() / ("openpal4-contract-" + std::to_string(GetCurrentProcessId()));
     if (!fs::create_directory(root))
         throw std::runtime_error("cannot isolate contract");
+    TestUpdateSources(root);
     if (MissingWindowsData(root) != L"PALActor.cpk、script.cpk")
         throw std::runtime_error("missing data");
     std::ofstream(root / "PALActor.cpk").put('1');

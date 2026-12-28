@@ -336,6 +336,7 @@ class SystemThemeMonitor:
 class Desktop:
     def __init__(self, root):
         self.root = root
+        self.update_stopped = threading.Event()
         self.data_home, self.state_home = paths()
         self.config_path = self.data_home / "launcher.json"
         self.report_path = self.state_home / "launcher-crash.json"
@@ -500,7 +501,7 @@ class Desktop:
                     self.offer_update()
                 else:
                     self.show_text("检查更新", error or "已是最新版本。")
-        self.update_job(lambda: linux_update.check(PORT_VERSION), checked)
+        self.update_job(lambda: linux_update.check(PORT_VERSION, self.update_stopped.is_set), checked)
 
     def update_job(self, task, done):
         results = queue.Queue()
@@ -546,7 +547,7 @@ class Desktop:
             self.available = None
             self.update_button.configure(text="重新检查更新")
             self.show_text("更新失败", error)
-        self.update_job(lambda: linux_update.install(self.bundle, PORT_VERSION, info), installed)
+        self.update_job(lambda: linux_update.install(self.bundle, PORT_VERSION, info, self.update_stopped.is_set), installed)
 
     def style(self, widget, **roles):
         self.theme_widgets[widget] = roles
@@ -619,6 +620,7 @@ class Desktop:
 
     def on_destroy(self, event):
         if event.widget is self.root:
+            self.update_stopped.set()
             self.theme_monitor.close()
 
     def draw_icon(self, canvas, action):

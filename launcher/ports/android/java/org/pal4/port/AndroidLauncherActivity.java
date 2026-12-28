@@ -68,7 +68,8 @@ public final class AndroidLauncherActivity extends Activity {
         boolean waitingNotification;
         boolean committing;
         long nextAutoCheck;
-        long checkGeneration;
+        volatile long checkGeneration;
+        volatile boolean updatesStopped;
         boolean showDetails;
         int targetVersion;
         int session = -1;
@@ -168,7 +169,7 @@ public final class AndroidLauncherActivity extends Activity {
         AndroidUpdateRestart.dismissNotice(this);
         if (state.showDetails && updateDialog == null) showUpdateDetails();
         // A launcher resumed from Home need not go through onCreate again.
-        if (!state.showDetails && !BuildConfig.GITEE_RELEASE_REPO.isEmpty()
+        if (!state.showDetails && BuildConfig.ONLINE_UPDATES
                 && SystemClock.elapsedRealtime() >= state.nextAutoCheck) checkForUpdate();
         if (state.rescanAfterGame) {
             state.rescanAfterGame = false;
@@ -309,7 +310,8 @@ public final class AndroidLauncherActivity extends Activity {
         task.nextAutoCheck = SystemClock.elapsedRealtime() + 5 * 60_000L;
         INDEX_WORKER.execute(() -> {
             try {
-                AndroidUpdateClient.UpdateInfo result = AndroidUpdateClient.check();
+                AndroidUpdateClient.UpdateInfo result = AndroidUpdateClient.check(
+                    () -> task.updatesStopped || generation != task.checkGeneration);
                 MAIN.post(() -> finishCheck(task, generation, result, null));
             } catch (IOException | RuntimeException e) {
                 MAIN.post(() -> finishCheck(task, generation, null, e));
@@ -394,7 +396,7 @@ public final class AndroidLauncherActivity extends Activity {
                     if (percent < 0 || percent == task.downloadPercent) return;
                     task.downloadPercent = percent;
                     if (task.owner != null) task.owner.refreshUpdateDialog();
-                }));
+                }), () -> task.updatesStopped);
                 MAIN.post(() -> {
                     task.downloadPercent = -1;
                     if (task.flow.finishDownload(task.owner != null) && task.owner != null) {
@@ -850,6 +852,7 @@ public final class AndroidLauncherActivity extends Activity {
         if (launcher != null) launcher.dismissDialogs();
         updateDialog = null;
         if (state.owner == this) state.owner = null;
+        if (!isChangingConfigurations()) state.updatesStopped = true;
         if (isFinishing() && !isChangingConfigurations() && !state.committing && state.session >= 0) {
             AndroidUpdateClient.abandon(getApplicationContext(), state.session);
             state.session = -1;

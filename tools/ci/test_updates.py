@@ -13,6 +13,8 @@ import release_git
 from release_assets import PublicDownload
 from release_git import GITEE, REPO
 
+PRODUCTION_HOSTS = u.HOSTS
+
 
 def local_git(*args, remote=None, data=None):
     return subprocess.check_output(["git", *args], input=data, stderr=subprocess.PIPE).decode().strip()
@@ -62,6 +64,17 @@ class Updates(unittest.TestCase):
         self.index.write_bytes(json.dumps(info).encode())
         u.promote(port, states or self.states(port), info, self.index)
 
+    def test_production_hosts_and_redirects(self):
+        self.assertEqual((release_git.CNB, release_git.GITHUB), PRODUCTION_HOSTS)
+        handler = PublicDownload(release_git.CNB, "player.nro")
+        req = Request("https://cnb.cool/")
+        good = "https://asset.cnb.cool/assets/t/xyz?signature=abc"
+        self.assertEqual(handler.redirect_request(req, None, 302, "", {}, good).full_url, good)
+        for bad in (good.replace("https:", "http:"), good.replace("asset.", "fake."),
+                    good.replace("/assets/", "/raw/")):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "", {}, bad)
+
     def test_linux_desktop_channel(self):
         linux = manifest("linux", "0.1.1")
         u.validate("linux", linux)
@@ -106,36 +119,23 @@ class Updates(unittest.TestCase):
         self.publish(switch)
         self.assertEqual(self.states("switch"), [first, first])
 
-    def test_legacy_android_skips_removed_releases_and_repairs_missing_alias(self):
-        old = manifest("android", "0.1.28", 29)
-        self.publish(old)
-        head = u.commit_index(None, "latest.json", self.index.read_bytes(), "old")
+    def test_no_legacy_alias_push(self):
+        self.publish(manifest("switch", "0.1.10"))
         for remote in self.hosts:
-            local_git("push", remote, head + ":refs/tags/android-update")
-        first = manifest("android", "0.1.29", 30)
-        self.publish(first)
-        local_git("push", self.hosts[1], ":refs/tags/android-update")
-        latest = manifest("android", "0.1.32", 34)
-        self.publish(latest)
-        self.publish(latest)
-        for remote in self.hosts:
-            data = local_git("--git-dir", remote, "show", "refs/tags/android-update:latest.json")
-            self.assertEqual(json.loads(data), latest)
-            self.assertEqual(local_git("--git-dir", remote, "branch", "--format=%(refname:short)"), "updates")
-        with self.assertRaisesRegex(ValueError, "compatibility"):
-            u.bridge("android", first, self.index)
+            self.assertEqual(local_git("--git-dir", remote, "tag", "-l"), "")
 
-    def test_switch_alias_stops_at_first_bridge(self):
-        self.publish(manifest("switch", "0.1.4"))
-        head = u.commit_index(None, "latest.json", self.index.read_bytes(), "old")
-        for remote in self.hosts:
-            local_git("push", remote, head + ":refs/tags/switch-update")
-        first = manifest("switch", "0.1.5")
-        self.publish(first)
-        self.publish(manifest("switch", "0.1.6"))
-        for remote in self.hosts:
-            data = local_git("--git-dir", remote, "show", "refs/tags/switch-update:latest.json")
-            self.assertEqual(json.loads(data), first)
+    def test_publication_stops_before_fallback_on_bad_primary(self):
+        import hashlib
+        asset = Path("OpenPAL4-Switch-0.1.10.nro")
+        asset.write_bytes(b"test image")
+        info = dict(manifest("switch", "0.1.10"), sha256=hashlib.sha256(asset.read_bytes()).hexdigest())
+        with patch.object(u, "git"), patch.object(u, "ref_sha", return_value=None), \
+                patch("release_assets.publish") as publish, \
+                patch.object(u, "verify_public", side_effect=RuntimeError("offline")):
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                u.publish_assets("switch", [(None, None)] * 2, "a" * 40, info, [asset])
+            publish.assert_called_once_with(self.hosts[0], "a" * 40, info, [asset])
+        self.assertEqual(self.states("switch"), [(None, None)] * 2)
 
     def test_reject_other_port_or_redirect(self):
         with self.assertRaises(ValueError):

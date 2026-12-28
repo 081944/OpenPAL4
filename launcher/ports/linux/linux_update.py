@@ -14,11 +14,10 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
+from update_sources import manifests, assets
 
-REPO = "betesla/OpenPAL4"
 PACKAGE = "OpenPAL4-Linux-x86_64.tar.gz"
-INDEXES = (f"https://gitee.com/{REPO}/raw/updates/linux.json",
-           f"https://raw.githubusercontent.com/{REPO}/updates/linux.json")
+INDEXES = tuple(manifests("linux"))
 LIMIT = 512 * 1024 * 1024
 PROGRAMS = {"OpenPAL4", "pal4-linux-vulkan"}
 OPTIONAL_FILES = {"openpal4.png"}
@@ -68,55 +67,67 @@ class ReleaseRedirect(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         u = urlsplit(newurl)
-        if self.url in INDEXES:
-            trusted = (self.url == INDEXES[0] and u.netloc == "raw.giteeusercontent.com" and
-                       u.path == f"/{REPO}/raw/updates/linux.json")
-        elif urlsplit(self.url).netloc == "github.com":
-            trusted = u.netloc == "release-assets.githubusercontent.com"
-        else:
-            name = re.escape(PACKAGE)
-            trusted = ((u.netloc == "gitee.com" and not u.query and
-                        re.fullmatch(f"/{REPO}/attach_files/[0-9]+/download/{name}", u.path)) or
-                       (u.netloc == "foruda.gitee.com" and
-                        re.fullmatch(f"/attach_file/[0-9]+/{name}", u.path, re.I | re.ASCII)))
-        if u.scheme != "https" or u.fragment or not trusted:
+        src = urlsplit(self.url)
+        cdn = {"cnb.cool": "asset.cnb.cool", "github.com": "release-assets.githubusercontent.com"}.get(src.netloc)
+        if (not cdn or src.scheme != "https" or u.scheme != "https" or u.fragment or
+                u.netloc not in (cdn, cdn + ":443") or req.full_url != self.url):
             raise ValueError("拒绝非官方更新地址")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def fetch(url):
-    return build_opener(ReleaseRedirect(url)).open(url, timeout=15)
+    response = build_opener(ReleaseRedirect(url)).open(url, timeout=15)
+    if response.status != 200:
+        response.close()
+        raise ValueError("更新服务器没有返回完整文件")
+    return response
 
 
-def check(current):
+def check_active(cancelled):
+    if cancelled and cancelled():
+        raise InterruptedError("更新已取消")
+
+
+def check(current, cancelled=None):
     installed = version(current)
     for url in INDEXES:
+        check_active(cancelled)
         try:
             with fetch(url) as response:
                 info = manifest(response.read(4097))
+            check_active(cancelled)
             return info if version(info["versionName"]) > installed else None
-        except (OSError, ValueError, HTTPException) as error:
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, HTTPException, RecursionError) as error:
+            check_active(cancelled)
             failure = error
     raise RuntimeError("检查更新失败：" + str(failure))
 
 
-def download(info, stream):
-    for host in ("gitee.com", "github.com"):
+def download(info, stream, cancelled=None):
+    for url in assets(info["tag"], PACKAGE):
+        check_active(cancelled)
         stream.seek(0)
         stream.truncate()
         digest = hashlib.sha256()
         try:
-            with fetch(f"https://{host}/{REPO}/releases/download/{info['tag']}/{PACKAGE}") as response:
+            with fetch(url) as response:
                 while chunk := response.read(1024 * 1024):
+                    check_active(cancelled)
                     if stream.tell() + len(chunk) > info["size"]:
                         raise ValueError("更新包过大")
                     digest.update(chunk)
                     stream.write(chunk)
+            check_active(cancelled)
             if stream.tell() != info["size"] or digest.hexdigest() != info["sha256"]:
                 raise ValueError("更新包大小或 SHA-256 校验失败")
             stream.seek(0)
             return
+        except InterruptedError:
+            raise
         except (OSError, ValueError, HTTPException) as error:
+            check_active(cancelled)
             failure = error
     raise RuntimeError("下载失败：" + str(failure))
 
@@ -168,7 +179,7 @@ def restart(root):
         os.close(reader)
 
 
-def install(root, current, info):
+def install(root, current, info, cancelled=None):
     import fcntl
     root = Path(root)
     if version(info["versionName"]) <= version(current):
@@ -176,8 +187,9 @@ def install(root, current, info):
     with tempfile.TemporaryDirectory(prefix=".openpal4-new-", dir=root) as directory:
         stage = Path(directory)
         with (stage / PACKAGE).open("x+b") as stream:
-            download(info, stream)
+            download(info, stream, cancelled)
             unpack(stream, stage, info["versionName"])
+        check_active(cancelled)
         lock = os.open(root, os.O_DIRECTORY | os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

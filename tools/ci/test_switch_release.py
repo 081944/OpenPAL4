@@ -81,7 +81,7 @@ class SwitchReleaseTest(unittest.TestCase):
                     patch.object(release, "source_version", return_value="0.1.4"), \
                     patch.object(release, "read_channel", side_effect=channels), \
                     patch.object(release, "verify_public") as verify, patch.object(release, "promote") as promote, \
-                    patch.object(release, "publish") as publish, patch.object(release.subprocess, "run") as run:
+                    patch.object(release, "publish_assets") as publish, patch.object(release.subprocess, "run") as run:
                 release.release("123", Path(temp))
                 index = Path(temp) / "latest.json"
                 self.assertEqual(index.read_bytes(), original.encode())
@@ -89,12 +89,12 @@ class SwitchReleaseTest(unittest.TestCase):
                 run.assert_not_called()
                 if partial:
                     self.assertEqual(verify.call_count, 2)
-                    verify.assert_called_with(GITEE, old, index)
+                    verify.assert_called_with(GITHUB, old, index)
                     promote.assert_called_once_with("switch", channels, old, index)
                 else:
                     promote.assert_not_called()
                     self.assertEqual(verify.call_count, 2)
-                    verify.assert_called_with(GITEE, old, index, raw_path="updates/switch.json")
+                    verify.assert_called_with(GITHUB, old, index, raw_path="updates/switch.json")
 
     def test_versions_from_files(self):
         with tempfile.TemporaryDirectory() as temp, patch("package_launcher.VERSIONS", Path(temp)):

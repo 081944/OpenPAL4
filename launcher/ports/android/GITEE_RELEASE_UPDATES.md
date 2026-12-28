@@ -1,10 +1,9 @@
-# 安卓更新：Gitee 发行版
+# 安卓更新：CNB 优先，GitHub 备用
 
-安卓启动器只从构建时指定的公开 Gitee 仓库检查客户端更新。构建时设置
-`-Ppal4GiteeReleaseRepo=owner/repo`，或设环境变量
-`ORG_GRADLE_PROJECT_pal4GiteeReleaseRepo=owner/repo` 后运行已有的 Android 构建脚本。
-不要在 APK 里放 Gitee token。未设置仓库时不显示更新入口，不会回退到旧服务器，
-仍可启动游戏。
+正式签名包构建时设置 `-Ppal4OnlineUpdates=true`，或设环境变量
+`ORG_GRADLE_PROJECT_pal4OnlineUpdates=true`。默认关闭，开发包仍可离线使用。
+开关不接受仓库地址，APK 不含令牌。两个公开源固定为 CNB 的 `OpenPAL4/OpenPAL4`
+和 GitHub 的 `betesla/OpenPAL4`，地址由公共更新策略生成。
 
 「关于」分别显示 Android 移植版本、核心版本、UTC 构建日期与 Git 短提交号。
 Android 移植版本和版本码默认来自 `launcher/versions/android.txt` 与 `android-code.txt`，
@@ -12,11 +11,12 @@ Android 移植版本和版本码默认来自 `launcher/versions/android.txt` 与
 覆盖移植版本与版本码，不改变核心版本。用不包含 `.git` 的源码包构建时，
 发布者可传入 `-Ppal4GitCommit=<commit>`；未提供时显示「Git 提交未知」。
 
-源码在 `main`，各端更新清单共用 `updates` 分支。新版安卓启动器只从
-`https://gitee.com/owner/repo/raw/updates/android.json` 检查更新；请求失败时不访问
-Release API，也不回退到旧清单。更新清单只指向同仓库中指定标签的 APK，不接受任意下载地址。
+源码在 `main`，各端更新清单共用 `updates` 分支。先请求 CNB 的 `android.json`，
+请求、解码或清单校验失败才尝试 GitHub；有效清单没有更新时直接结束，不查询 Release API。
+下载独立从 CNB 开始；失败、大小或 SHA-256 不符时先放弃安装会话，再创建新会话从 GitHub
+获取同一标签、同一文件并按已选清单校验。取消不切换源。隐藏下载弹窗不等于取消。
 
-1. 在 GitHub 和 Gitee 发布标签为 `android-v<portVersion>-c<versionCode>` 的正式 Release，上传 APK 和
+1. 在 CNB 和 GitHub 发布标签为 `android-v<portVersion>-c<versionCode>` 的正式 Release，上传 APK 和
    `latest.json`（UTF-8，最多 4096 字节）。Release 中的清单附件仍用这个文件名。
    APK 命名为 `OpenPAL4-Android-<版本>-arm64-update.apk`；不附带原版资源、存档或签名私钥。
 2. 匿名下载 APK 和清单，核对大小、SHA-256 与版本。确认后从仓库根目录运行
@@ -39,7 +39,7 @@ Release API，也不回退到旧清单。更新清单只指向同仓库中指定
 保留旧节。生成器默认读取此文件；可选 `--notes` 用于核对最新一节正文。
 兼容清单按从新到旧的顺序放入完整段落，最多 1200 个 UTF-16 单元、整份 JSON 最多 4096 字节。
 0.1.31 及更早客户端只会显示同一份清单，可能包含已经安装的版本。
-从 0.1.32 起仅显示已装构建号之后至目标版本（含）的各版说明；清单不够时，从同一仓库
+从 0.1.32 起仅显示已装构建号之后至目标版本（含）的各版说明；清单不够时，依次从 CNB、GitHub 的
 `main` 的上述文件补齐。历史文件只作展示，离线或内容不符时仍可按清单直接更新。
 
 从构建该 APK 的同一源码快照根目录运行（尤其不要把仅有核心版本更新的新源码用于旧 APK）。
@@ -63,8 +63,9 @@ python launcher/ports/android/write_update_manifest.py --apk out/OpenPAL4-Androi
 实际版本，用 `apksigner verify --print-certs <apk>` 核对上一版本的签名证书；
 清单用实际文件大小和 SHA-256。保持相同 applicationId、签名证书和递增的
 versionCode。启动器保留下载大小和 SHA-256 校验，Android 系统安装器会校验
-包名与签名。清单仅允许跳转到 `raw.giteeusercontent.com` 上同仓库的
-`/raw/updates/android.json` HTTPS 地址；APK 下载只允许 Gitee 仓库附件和其 HTTPS foruda 下载站点。
+包名与签名。仅允许一次 HTTPS 跳转：`cnb.cool` 到 `asset.cnb.cool`，
+`github.com` 到 `release-assets.githubusercontent.com`。GitHub 原始文件直连，
+不接受重定向。拒绝 URL 用户信息、非 443 端口和锚点。
 
 ### 0.1.16 起的启动器行为与验收
 
@@ -77,10 +78,10 @@ versionCode。启动器保留下载大小和 SHA-256 校验，Android 系统安�
 
 ### 兼容旧客户端
 
-使用旧固定地址的已发布客户端仍请求
+已发布的 Gitee 客户端仍按其构建时仓库请求 `updates/android.json`。更早的客户端仍请求
 `https://gitee.com/owner/repo/raw/android-update/latest.json`。由 `android-update`
 兼容标签提供该文件。每次正式发布都要同步到最新 APK；清理旧包前须确认两个入口
-均已切换。新版客户端不会查询这个地址。
+均已切换。新版客户端不会查询这些 Gitee 地址。
 
 如果 0.1.9 或更早的客户端显示 HTTP 403，直接下载当前正式 APK 覆盖安装
 （同 applicationId、同签名，**不要先卸载**）。旧包的更新请求地址不能由服务器侧修改。

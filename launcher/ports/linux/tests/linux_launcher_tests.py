@@ -457,18 +457,70 @@ class LinuxUpdate(unittest.TestCase):
 
     def test_channel_and_redirects(self):
         raw = json.dumps(self.info).encode()
-        with patch.object(updates, "fetch", side_effect=[OSError(), io.BytesIO(raw)]) as get:
-            self.assertEqual(updates.check("0.1.0"), self.info)
-            self.assertEqual(tuple(call.args[0] for call in get.call_args_list), updates.INDEXES)
-        with patch.object(updates, "fetch", return_value=io.BytesIO(raw)):
+        self.assertTrue(updates.INDEXES[0].startswith("https://cnb.cool/OpenPAL4/OpenPAL4/"))
+        self.assertTrue(updates.INDEXES[0].endswith("/linux.json"))
+        self.assertEqual(updates.INDEXES[1], "https://raw.githubusercontent.com/betesla/OpenPAL4/updates/linux.json")
+        for invalid in (OSError(), io.BytesIO(b"{}"), io.BytesIO(b"not JSON"), io.BytesIO(b"x"*4097)):
+            with patch.object(updates, "fetch", side_effect=[invalid, io.BytesIO(raw)]) as get:
+                self.assertEqual(updates.check("0.1.0"), self.info)
+                self.assertEqual(tuple(call.args[0] for call in get.call_args_list), updates.INDEXES)
+        with patch.object(updates, "fetch", return_value=io.BytesIO(raw)) as get:
             self.assertIsNone(updates.check("0.1.1"))
+            get.assert_called_once_with(updates.INDEXES[0])
         for change in (dict(platform="windows"), dict(size=True), dict(file="../test"), dict(tag="latest")):
             with self.assertRaises(ValueError):
                 updates.manifest(json.dumps(dict(self.info, **change)).encode())
-        redirect = updates.ReleaseRedirect(updates.INDEXES[0])
-        for url in ("http://gitee.com/x", "https://evil.invalid/x", "https://raw.giteeusercontent.com/other"):
+        from urllib.request import Request
+        sources = updates.assets(self.info["tag"], updates.PACKAGE)
+        cdns = ("asset.cnb.cool", "release-assets.githubusercontent.com")
+        for i, source in enumerate(sources):
+            redirect = updates.ReleaseRedirect(source)
+            signed = f"https://{cdns[i]}/blob?sig=x"
+            request = redirect.redirect_request(Request(source), None, 302, "", {}, signed)
+            self.assertEqual(request.full_url, signed)
             with self.assertRaises(ValueError):
-                redirect.redirect_request(None, None, None, None, None, url)
+                redirect.redirect_request(request, None, 302, "", {}, signed)
+            for url in ("http://" + cdns[i] + "/x", signed + "#fragment", "https://evil.invalid/x",
+                        f"https://{cdns[1-i]}/x", f"https://{cdns[i]}.example/x",
+                        f"https://user@{cdns[i]}/x", f"https://{cdns[i]}:8443/x", source):
+                with self.assertRaises(ValueError):
+                    redirect.redirect_request(Request(source), None, 302, "", {}, url)
+
+    def test_download_verified_fallback_and_cancel(self):
+        sources = tuple(updates.assets(self.info["tag"], updates.PACKAGE))
+        self.assertTrue(sources[0].startswith("https://cnb.cool/OpenPAL4/OpenPAL4/"))
+        self.assertTrue(sources[1].startswith("https://github.com/betesla/OpenPAL4/"))
+        for bad in (b"x", b"x" * len(self.archive), self.archive + b"x"):
+            with patch.object(updates, "fetch", side_effect=[io.BytesIO(bad), io.BytesIO(self.archive)]) as get:
+                out = io.BytesIO()
+                updates.download(self.info, out)
+                self.assertEqual(out.read(), self.archive)
+                self.assertEqual(tuple(call.args[0] for call in get.call_args_list), sources)
+        for action in (lambda stop: updates.check("0.1.0", stop),
+                       lambda stop: updates.download(self.info, io.BytesIO(), stop)):
+            with patch.object(updates, "fetch", side_effect=InterruptedError()) as get:
+                with self.assertRaises(InterruptedError):
+                    action(None)
+                self.assertEqual(get.call_count, 1)
+            with patch.object(updates, "fetch", side_effect=OSError()) as get:
+                with self.assertRaises(InterruptedError):
+                    action(lambda: get.called)
+                self.assertEqual(get.call_count, 1)
+
+    def test_packaged_updater_keeps_legacy_allowlist(self):
+        from runpy import run_path
+        src = Path(updates.__file__)
+        policy = src.with_name("update_sources.py").read_text("utf8")
+        marker = "from update_sources import manifests, assets"
+        cmake = (repo / "game/ports/linux/CMakeLists.txt").read_text("utf8")
+        self.assertIn('string(REPLACE "' + marker + '"', cmake)
+        self.assertIn('"${CMAKE_CURRENT_BINARY_DIR}/linux_update.py"', cmake)
+        packaged = self.root / "linux_update.py"
+        packaged.write_text(src.read_text("utf8").replace(marker, policy), "utf8")
+        with patch.dict(sys.modules, {"update_sources": None}):
+            module = run_path(str(packaged))
+        self.assertEqual(module["INDEXES"], updates.INDEXES)
+        self.assertNotIn("update_sources.py", module["FILES"])
 
     def test_invalid_package(self):
         with patch.object(updates, "fetch", side_effect=lambda url: io.BytesIO(b"x" * len(self.archive))):
