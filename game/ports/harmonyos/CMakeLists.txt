@@ -20,7 +20,24 @@ set(CMAKE_CXX_EXTENSIONS ON)
 # OHOS NDK libc++ 15 lacks several C++20 <algorithm> ranges overloads.
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-command-line-argument -I${PAL4_ROOT}/ports/harmonyos/compat -include ${PAL4_ROOT}/ports/harmonyos/ranges_compat.h")
 
-set(PAL4_HARMONY_TP "${PAL4_ROOT}/ports/harmonyos/thirdparty/ohos-arm64-v8a")
+include("${CMAKE_CURRENT_LIST_DIR}/ohos_build_inputs.cmake")
+set(PAL4_OHOS_GENERATED_SHADERS "${CMAKE_CURRENT_LIST_DIR}/generated_shaders" CACHE PATH
+    "Directory containing the complete HarmonyOS shader snapshot")
+set(PAL4_OHOS_REGENERATE_SHADERS AUTO CACHE STRING "Regenerate HarmonyOS shaders: AUTO, ON or OFF")
+# Migrate the old BOOL cache entry without overriding an explicit ON/OFF choice.
+set_property(CACHE PAL4_OHOS_REGENERATE_SHADERS PROPERTY TYPE STRING)
+set_property(CACHE PAL4_OHOS_REGENERATE_SHADERS PROPERTY STRINGS AUTO ON OFF)
+pal4_ohos_resolve_shaders("${PAL4_OHOS_REGENERATE_SHADERS}" "${PAL4_OHOS_GENERATED_SHADERS}"
+    PAL4_OHOS_BUILD_SHADERS)
+if(PAL4_OHOS_BUILD_SHADERS)
+    find_program(PAL4_GLSLC NAMES glslc glslc.exe HINTS "$ENV{VULKAN_SDK}/Bin"
+        NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    message(STATUS "HarmonyOS: generating shaders with ${PAL4_GLSLC} and ${Python3_EXECUTABLE}")
+else()
+    message(STATUS "HarmonyOS: using shader snapshot from ${PAL4_OHOS_GENERATED_SHADERS}")
+endif()
+
 if(PAL4_HARMONY_PREFIX MATCHES "/sdl2compat$")
     set(PAL4_SDL2_PREFIX "${PAL4_HARMONY_PREFIX}")
 else()
@@ -29,10 +46,17 @@ endif()
 set(SDL2_DIR "${PAL4_SDL2_PREFIX}/lib/cmake/SDL2" CACHE PATH "" FORCE)
 find_package(SDL2 CONFIG REQUIRED)
 
+set(PAL4_OHOS_MIXER_ROOT "" CACHE PATH "Optional independent HarmonyOS SDL2_mixer prefix")
+if(PAL4_OHOS_MIXER_ROOT)
+    pal4_ohos_resolve_mixer(PAL4_MIXER_PREFIX "${PAL4_OHOS_MIXER_ROOT}")
+else()
+    pal4_ohos_resolve_mixer(PAL4_MIXER_PREFIX "${PAL4_SDL2_PREFIX}"
+        "${CMAKE_CURRENT_LIST_DIR}/thirdparty/ohos-arm64-v8a" ${PAL4_BUILDENV_SDL2COMPAT})
+endif()
 add_library(SDL2::SDL2_mixer SHARED IMPORTED)
 set_target_properties(SDL2::SDL2_mixer PROPERTIES
-    IMPORTED_LOCATION "${PAL4_HARMONY_TP}/lib/libSDL2_mixer-2.0.so.0"
-    INTERFACE_INCLUDE_DIRECTORIES "${PAL4_HARMONY_TP}/include/SDL2")
+    IMPORTED_LOCATION "${PAL4_MIXER_PREFIX}/lib/libSDL2_mixer-2.0.so.0"
+    INTERFACE_INCLUDE_DIRECTORIES "${PAL4_MIXER_PREFIX}/include/SDL2")
 
 # Shared player pipeline (same as Android/Windows Vulkan ports).
 add_subdirectory("${PAL4_ROOT}/render/vulkan" "${CMAKE_CURRENT_BINARY_DIR}/vulkan" EXCLUDE_FROM_ALL)
@@ -41,67 +65,23 @@ pal4_add_vulkan_player_platform()
 include("${PAL4_ROOT}/app/sdl/global_state.cmake")
 include("${PAL4_ROOT}/app/sdl/vulkan_player.cmake")
 
-# [PAL4_OHOS 路线] 内嵌 SPIR-V 运行时着色器：优先复制本地 generated_shaders/
-# 预生成产物；缺失时（AUTO）自动调用 glslc + python3 生成，无需手动改参数。
-# 可用 -DPAL4_OHOS_REGENERATE_SHADERS=OFF/ON/AUTO 覆盖，或
-# -DPAL4_OHOS_GENERATED_SHADERS=<dir> 指定预生成头文件目录。
-if(NOT DEFINED PAL4_OHOS_GENERATED_SHADERS)
-    set(PAL4_OHOS_GENERATED_SHADERS "${CMAKE_CURRENT_LIST_DIR}/generated_shaders")
-endif()
-if(NOT DEFINED PAL4_OHOS_REGENERATE_SHADERS)
-    set(PAL4_OHOS_REGENERATE_SHADERS AUTO)
-endif()
+# Reuse the shared Vulkan target's SPIR-V outputs. Depend on both the producing
+# target (cross-directory ordering) and the files (incremental regeneration).
 set(PAL4_SHADER_HEADER "${CMAKE_CURRENT_BINARY_DIR}/ohos_shaders.h")
-set(PAL4_HAVE_PREBUILT_SHADERS OFF)
-if(EXISTS "${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h")
-    set(PAL4_HAVE_PREBUILT_SHADERS ON)
-endif()
-if(NOT PAL4_HAVE_PREBUILT_SHADERS AND PAL4_OHOS_REGENERATE_SHADERS STREQUAL "OFF")
-    message(FATAL_ERROR
-        "Missing HarmonyOS shader header: ${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h\n"
-        "Install glslc and python3, or pass -DPAL4_OHOS_REGENERATE_SHADERS=AUTO / ON "
-        "(see game/ports/harmonyos/README.md).")
-endif()
-if(PAL4_OHOS_REGENERATE_SHADERS STREQUAL "ON" OR
-   (PAL4_OHOS_REGENERATE_SHADERS STREQUAL "AUTO" AND NOT PAL4_HAVE_PREBUILT_SHADERS))
-    find_program(PAL4_GLSLC NAMES glslc glslc.exe)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(NOT PAL4_GLSLC OR NOT Python3_Interpreter_FOUND)
-        message(FATAL_ERROR
-            "HarmonyOS shaders are missing and glslc/python3 were not found.\n"
-            "Install glslc (Vulkan SDK) and python3, or place ohos_shaders.h in "
-            "${PAL4_OHOS_GENERATED_SHADERS} (see README.md).")
-    endif()
-    set(PAL4_SHADER_SRC "${PAL4_ROOT}/render/vulkan")
-    set(PAL4_SHADER_BIN "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-    file(MAKE_DIRECTORY "${PAL4_SHADER_BIN}")
-    set(PAL4_SHADER_NAMES
-        atomic_basic.vert
-        atomic_basic.frag
-        combat_oldtv.frag
-        scene_blur.frag
-        scene_invert.frag)
-    set(PAL4_SHADER_SPV "")
-    foreach(name IN LISTS PAL4_SHADER_NAMES)
-        set(spv "${PAL4_SHADER_BIN}/${name}.spv")
-        add_custom_command(OUTPUT "${spv}"
-            COMMAND "${PAL4_GLSLC}" --target-env=vulkan1.1
-                -o "${spv}" "${PAL4_SHADER_SRC}/${name}"
-            DEPENDS "${PAL4_SHADER_SRC}/${name}" VERBATIM)
-        list(APPEND PAL4_SHADER_SPV "${spv}")
-    endforeach()
+if(PAL4_OHOS_BUILD_SHADERS)
+    set(PAL4_SHADER_BIN "${CMAKE_CURRENT_BINARY_DIR}/vulkan")
+    list(TRANSFORM PAL4_OHOS_EMBEDDED_SPV PREPEND "${PAL4_SHADER_BIN}/" OUTPUT_VARIABLE PAL4_SHADER_SPV)
     add_custom_command(OUTPUT "${PAL4_SHADER_HEADER}"
         COMMAND "${CMAKE_COMMAND}"
             "-DPYTHON=${Python3_EXECUTABLE}"
             "-DSHADER_DIR=${PAL4_SHADER_BIN}"
             "-DOUT=${PAL4_SHADER_HEADER}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/gen_shaders_header.cmake"
-        DEPENDS ${PAL4_SHADER_SPV} "${CMAKE_CURRENT_SOURCE_DIR}/gen_shaders_header.cmake"
+        DEPENDS pal4-vulkan-atomic-shaders ${PAL4_SHADER_SPV}
+            "${CMAKE_CURRENT_SOURCE_DIR}/gen_shaders_header.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gen_shaders_header.py"
         VERBATIM)
 else()
-    if(NOT EXISTS "${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h")
-        message(FATAL_ERROR "Missing pre-generated HarmonyOS shader header: ${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h")
-    endif()
     add_custom_command(OUTPUT "${PAL4_SHADER_HEADER}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h" "${PAL4_SHADER_HEADER}"
@@ -113,7 +93,6 @@ endif()
 target_sources(pal4_chapter_combat_audio PRIVATE
     "${PAL4_ROOT}/media/audio/openal_mixer_bridge.cpp")
 target_compile_definitions(pal4_chapter_combat_audio PRIVATE PAL4_COMBAT_SDL_MIXER_LOOPBACK=1)
-target_include_directories(pal4_chapter_combat_audio PRIVATE "${PAL4_HARMONY_TP}/include/SDL2")
 target_link_libraries(pal4_chapter_combat_audio PRIVATE SDL2::SDL2 SDL2::SDL2_mixer)
 target_compile_options(OpenAL PRIVATE -ftls-model=local-exec)
 
@@ -127,7 +106,8 @@ target_include_directories(main PRIVATE
     "${PAL4_ROOT}/tests/routes"
     "${CMAKE_CURRENT_BINARY_DIR}"
     "${PAL4_FFMPEG_ROOT}/include")
-add_dependencies(main pal4-vulkan-atomic-shaders)
+# Also produce the standalone water shader so a clean build yields all snapshot inputs.
+add_dependencies(main pal4-vulkan-atomic-shaders pal4-vulkan-water-shader)
 pal4_add_sdl_global_state(SDL2::SDL2)
 pal4_add_sdl_vulkan_player(main)
 target_compile_definitions(main PRIVATE

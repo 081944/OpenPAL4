@@ -41,7 +41,6 @@ interface PendingPair {
 }
 
 interface PendingWrite {
-  to: string;
   ext: string;
   data: Uint8Array;
 }
@@ -59,6 +58,7 @@ interface GroupedSlot {
 }
 
 interface CommitEntry {
+  staged: string;
   dest: string;
   backup: string | null;
 }
@@ -154,7 +154,7 @@ export class SaveManagerService {
     }
     this.ensureDir(this.saveDir);
     const tmpRoot = ctx.filesDir + '/.pal4_import_' + Date.now();
-    this.ensureDir(tmpRoot);
+    fs.mkdirSync(tmpRoot);
     const files = new Map<string, Uint8Array>();
     try {
       for (let i = 0; i < uris.length; i++) {
@@ -262,79 +262,18 @@ export class SaveManagerService {
         plans.push(this.buildSlotPlan(slot, target, item.pair, renamed));
       }
 
-      // 按槽位成套暂存、提交与回滚：先写齐整套临时文件，再备份旧档后归位；
-      // 任何一步失败都回滚本槽位已提交的文件，绝不先删旧档丢失已有存档。
       const stageDir = tmpRoot + '/stage';
-      const backupDir = tmpRoot + '/backup';
-      this.ensureDir(stageDir);
-      this.ensureDir(backupDir);
+      // 备份独立于 finally 清理的临时目录。正常结束（含成功回滚）才清理。
+      const backupDir = tmpRoot + '_backup';
+      fs.mkdirSync(stageDir);
+      fs.mkdirSync(backupDir);
       for (const plan of plans) {
-        const staged: string[] = [];
-        let ready = plan.writes.length > 0;
-        for (let i = 0; i < plan.writes.length; i++) {
-          const tmp = stageDir + '/' + plan.target + '.' + plan.writes[i].ext + '.tmp' + i;
-          if (!this.writeBytes(tmp, plan.writes[i].data)) {
-            report.warnings.push('暂存失败：' + plan.target + '.' + plan.writes[i].ext);
-            ready = false;
-            break;
-          }
-          staged.push(tmp);
-        }
-        if (!ready) {
-          for (const tmp of staged) {
-            try { fs.unlinkSync(tmp); } catch (e) { /* 忽略 */ }
-          }
-          continue;
-        }
-        const committed: CommitEntry[] = [];
-        let slotFailed = false;
-        for (let i = 0; i < plan.writes.length; i++) {
-          const ext = plan.writes[i].ext;
-          const dest = this.saveDir + '/' + plan.target + '.' + ext;
-          const backup = backupDir + '/' + plan.target + '.' + ext;
-          let backedUp = false;
-          if (fs.accessSync(dest)) {
-            const old = this.readPathBytes(dest);
-            backedUp = old !== null && this.writeBytes(backup, old);
-            if (!backedUp) {
-              report.warnings.push('备份失败，已跳过槽位：' + plan.target);
-              slotFailed = true;
-              break;
-            }
-            try { fs.unlinkSync(dest); } catch (e) {
-              report.warnings.push('清理旧档失败：' + dest);
-              slotFailed = true;
-              break;
-            }
-          }
-          try {
-            fs.renameSync(staged[i], dest);
-          } catch (e) {
-            try { fs.unlinkSync(staged[i]); } catch (e2) { /* 忽略 */ }
-            report.warnings.push('归位失败：' + plan.target + '.' + ext);
-            slotFailed = true;
-            break;
-          }
-          const entry: CommitEntry = { dest: dest, backup: backedUp ? backup : null };
-          committed.push(entry);
-        }
-        if (slotFailed) {
-          for (let j = committed.length - 1; j >= 0; j--) {
-            const entry = committed[j];
-            try { fs.unlinkSync(entry.dest); } catch (e) { /* 忽略 */ }
-            if (entry.backup !== null) {
-              try { fs.renameSync(entry.backup, entry.dest); } catch (e) { /* 忽略 */ }
-            }
-          }
-          for (let i = committed.length; i < staged.length; i++) {
-            try { fs.unlinkSync(staged[i]); } catch (e) { /* 忽略 */ }
-          }
-          continue;
-        }
+        if (!this.commitSlot(plan, stageDir, backupDir, report)) continue;
         report.done++;
         if (plan.renamed) report.renamed++;
         hilog.info(DOMAIN, TAG, 'imported slot %{public}s -> %{public}s', plan.source, plan.target);
       }
+      this.removeDir(backupDir);
       const summary = report.done > 0
         ? `导入完成：${report.done} 个槽位${report.renamed > 0 ? `，自动改名 ${report.renamed} 个` : ''}，重启游戏后生效`
         : '导入未完成：没有可用的成套存档';
@@ -348,6 +287,60 @@ export class SaveManagerService {
     } finally {
       this.removeDir(tmpRoot);
     }
+  }
+
+  private commitSlot(plan: SlotPlan, stageDir: string, backupDir: string, report: ImportReport): boolean {
+    if (plan.renamed && plan.writes.length !== 2) {
+      report.warnings.push('无法读取配对文件，已跳过槽位：' + plan.source);
+      return false;
+    }
+    const entries: CommitEntry[] = [];
+    // 在替换任一文件之前准备好整套新文件和旧文件的副本。
+    for (const item of plan.writes) {
+      const name = plan.target + '.' + item.ext;
+      const staged = stageDir + '/' + name;
+      const dest = this.saveDir + '/' + name;
+      if (!this.writeBytes(staged, item.data)) {
+        report.warnings.push('暂存失败：' + name);
+        return false;
+      }
+      let backup: string | null = null;
+      if (fs.accessSync(dest)) {
+        backup = backupDir + '/' + name;
+        try {
+          fs.copyFileSync(dest, backup);
+          if (fs.statSync(backup).size !== fs.statSync(dest).size) throw new Error('备份大小不符');
+        } catch (e) {
+          report.warnings.push('备份失败，已跳过槽位：' + plan.target);
+          return false;
+        }
+      }
+      entries.push({ staged: staged, dest: dest, backup: backup });
+    }
+
+    // 同一沙箱文件系统内直接 rename 替换；失败时当前目标仍是原文件。
+    for (let i = 0; i < entries.length; i++) {
+      try {
+        fs.renameSync(entries[i].staged, entries[i].dest);
+      } catch (e) {
+        report.warnings.push('归位失败：' + entries[i].dest);
+        for (let j = i - 1; j >= 0; j--) {
+          const previous = entries[j];
+          const backup = previous.backup;
+          try {
+            if (backup !== null) fs.renameSync(backup, previous.dest);
+            else fs.unlinkSync(previous.dest);
+          } catch (restoreError) {
+            const message = '槽位 ' + plan.target + ' 回滚失败，请检查 ' + previous.dest +
+              (backup !== null ? '，原档备份保留于 ' + backupDir : '，未清除新文件');
+            report.warnings.unshift(message);
+            throw new Error(message);
+          }
+        }
+        return false;
+      }
+    }
+    return true;
   }
 
   /** 把选中槽位的 .dat/.png 打包成单个 ZIP，一次选择即可导出整套 */
@@ -419,17 +412,17 @@ export class SaveManagerService {
 
   private buildSlotPlan(slot: string, target: string, pair: PendingPair, renamed: boolean): SlotPlan {
     const writes: PendingWrite[] = [];
-    if (pair.dat !== null) writes.push({ to: target, ext: 'dat', data: pair.dat });
-    if (pair.png !== null) writes.push({ to: target, ext: 'png', data: pair.png });
+    if (pair.dat !== null) writes.push({ ext: 'dat', data: pair.dat });
+    if (pair.png !== null) writes.push({ ext: 'png', data: pair.png });
     // 自动改名时若只提供了半套，把原槽位已有的另一半一并带到新槽位，保证成套
     if (target !== slot) {
       if (pair.dat !== null && pair.png === null && fs.accessSync(this.saveDir + '/' + slot + '.png')) {
         const png = this.readPathBytes(this.saveDir + '/' + slot + '.png');
-        if (png !== null) writes.push({ to: target, ext: 'png', data: png });
+        if (png !== null) writes.push({ ext: 'png', data: png });
       }
       if (pair.png !== null && pair.dat === null && fs.accessSync(this.saveDir + '/' + slot + '.dat')) {
         const dat = this.readPathBytes(this.saveDir + '/' + slot + '.dat');
-        if (dat !== null) writes.push({ to: target, ext: 'dat', data: dat });
+        if (dat !== null) writes.push({ ext: 'dat', data: dat });
       }
     }
     return { source: slot, target: target, writes: writes, renamed: renamed };
@@ -498,7 +491,8 @@ export class SaveManagerService {
       out.set(new Uint8Array(buf, 0, read), offset);
       offset += read;
     }
-    return offset === size ? out : out.subarray(0, offset);
+    if (offset !== size) throw new Error('存档读取不完整');
+    return out;
   }
 
   private writeBytes(dest: string, bytes: Uint8Array): boolean {
@@ -506,15 +500,16 @@ export class SaveManagerService {
     try {
       const f = fs.openSync(dest, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
       fd = f.fd;
-      const view = bytes.slice();
       let offset = 0;
-      while (offset < view.length) {
-        const len = Math.min(CHUNK, view.length - offset);
-        const written = fs.writeSync(fd, view.buffer, { offset: offset, length: len });
+      while (offset < bytes.length) {
+        const len = Math.min(CHUNK, bytes.length - offset);
+        // offset 是文件位置；短写后从实际进度继续截取源数据。
+        const chunk = bytes.slice(offset, offset + len);
+        const written = fs.writeSync(fd, chunk.buffer, { offset: offset, length: len });
         if (written <= 0) break;
         offset += written;
       }
-      return offset === view.length;
+      return offset === bytes.length;
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'writeBytes failed: %{public}s', `${e}`);
       return false;

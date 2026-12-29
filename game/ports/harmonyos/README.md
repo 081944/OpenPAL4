@@ -6,7 +6,7 @@
 
 - 包名：`com.pal4.zhaowen`
 - 应用名：仙剑奇侠传四
-- 图标：取自 Steam 原版 `launch.exe` 内嵌的 32×32「仙剑」书法图标，放大为单张普通图标 `app_icon.png`（原件留档 `docs/pal4-win-icon-source.png`）
+- 图标：使用可分发的占位图标 `app_icon.png`，不依赖游戏安装文件。
 - 目标架构：`arm64-v8a`，API 16（HarmonyOS NEXT / OpenHarmony）
 - 运行依赖：`libSDL3.so`（OHOS 已适配版，含 `provideArkTSObjects`）、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0`，均放在 `ohos-app/entry/libs/arm64-v8a/`
 
@@ -31,19 +31,19 @@ EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
 - **ESC 与窗口模式**：2in1/PC 窗口模式下物理 ESC 会被系统当作返回/最小化快捷键，ArkUI `onKeyEvent` 无法阻止。`EntryAbility` 与 `Index.ets` 通过 `OH_NativeWindowManager_RegisterKeyEventFilter` 在窗口级吞掉 ESC，按按下/抬起边沿入队后转发给 SDL，窗口不会最小化；原生侧对自动重复去重，长按不会反复触发。游戏内 ESC 语义为「优先取消」（反馈面板、播片、系统菜单子页、设置、各类弹窗先逐级退出），无对象可取消时才打开系统菜单；标题画面 ESC 不再退出游戏。
 - **问题反馈**：顶部唯一的「问题反馈」按钮注入 `SDLK_F11` 打开共享的游戏内「问题反馈」面板；文字输入辅助功能归在反馈流程内——面板打开后左下角出现「输入说明」按钮，打开「填写反馈说明」对话框（鸿蒙端无物理键盘时，先点选面板里的昵称或评论框，再由此对话框经 `injectText` 注入 `SDL_TEXTINPUT` 写入文字），不再在顶部单列入口。`FeedbackBridge.ets` 通过 `@ohos.net.http` 接入项目共用的 `POST https://pal4.pal4funs.top/v1/game-feedback`；`libmain.so` 的 `UploadGameFeedback` 由 `std::async` 工作线程经 NAPI 线程安全函数派发到 ArkTS 并同步等待回执，服务器返回 `reportId` 后显示在面板上。快照 `platform` 为 `harmonyos`；匿名测试 ID 由设备 `ODID`（开放设备标识符，API 12+，无需权限）经 SHA-256 域分离派生为 UUID v4 形状，原始 ODID 不离设备，ODID 不可用时回退到本地持久随机 UUID。
 - **UI 冷启动**：`ui_member_cache` 缓存 `ui.cpk` 成员，`ControlPageView::SetHidden` 保留已加载的 RML 文档与 PNG 贴图；进入实景后 `RmlChapterSystemPresentation::WarmupStep()` 按帧分摊预载系统菜单与角色页，避免首次点击右上人像集中解码卡顿。
-- **着色器 / GPU 管线预处理**：SPIR-V 已随源码预生成（见 `generated_shaders/`），但 SPIR-V → Maleoon 910 GPU 机器码的 Vulkan 管线编译此前全部按需同步进行且未使用 `VkPipelineCache`，导致安装后进入实景/战斗时越跑越顺、重启又重编。现由鸿蒙宿主 `CreateSdlHost` 从 `PAL4_PIPELINE_CACHE` 环境变量取得应用沙箱路径（`logs/pipeline_cache.bin`），`SurfaceHost` 创建/校验（vendor、device、`pipelineCacheUUID`）/落盘 `VkPipelineCache`，`AtomicRaster` 与阴影 compute 管线创建均传入该缓存；`AtomicRaster::WarmupStep()` 在标题界面逐帧预编译普通与皮肤管线变体（每帧 2 条），`Index.ets` 读取 `logs/shader_warmup.json` 显示「正在预编译着色器 xx%」进度条，预热完成后立即落盘缓存。首次安装仍需编译一次，之后启动与覆盖安装直接复用缓存。
+- **着色器 / GPU 管线预处理**：SPIR-V 默认由构建系统生成或从完整的本地快照复用，但 SPIR-V → Maleoon 910 GPU 机器码的 Vulkan 管线编译此前全部按需同步进行且未使用 `VkPipelineCache`，导致安装后进入实景/战斗时越跑越顺、重启又重编。现由鸿蒙宿主 `CreateSdlHost` 从 `PAL4_PIPELINE_CACHE` 环境变量取得应用沙箱路径（`logs/pipeline_cache.bin`），`SurfaceHost` 创建/校验（vendor、device、`pipelineCacheUUID`）/落盘 `VkPipelineCache`，`AtomicRaster` 与阴影 compute 管线创建均传入该缓存；`AtomicRaster::WarmupStep()` 在标题界面逐帧预编译普通与皮肤管线变体（每帧 2 条），`Index.ets` 读取 `logs/shader_warmup.json` 显示「正在预编译着色器 xx%」进度条，预热完成后立即落盘缓存。首次安装仍需编译一次，之后启动与覆盖安装直接复用缓存。
 - **音频**：OHOS 无原生 OpenAL 输出设备，`pal4_chapter_combat_audio` 通过 `openal_mixer_bridge.cpp`（`AL_SOFT_loopback`）接入 SDL_mixer；进程内保持一个常驻 mixer（`EnsurePersistentAudioMixer`），规避 OHAudioRenderer 反复创建导致的 `RegisterAudioPolicyServerDiedCb` 崩溃。loopback 上下文显式设 `ALC_OUTPUT_LIMITER_SOFT=ALC_FALSE` 并以 `AL_GAIN=0.9` 留削波余量，省去 OpenAL Soft 输出限幅器（原占 libmain 用户态约 5.93%）。
 - **低风险帧率优化**：鸿蒙端 `PAL4_PARTICLE_BUDGET`（25–100，默认 75，仅收紧 `EmitParticles` 局部上限，设为 100 恢复原版密度）降低粒子模拟与流打包开销；同热态 A/B 实测 `game.advance` -17%、`effects.advance` -22%、长帧更平稳，但平均帧率受 Vulkan 提交/合成器背压限制未提升（详见 `debug_artifacts/pal4_lowrisk_perf_20261225.md`）。
 - **过场**：Bink 解码改为后台线程 + 有界帧队列 + 帧缓冲池，`MoviePlayer::Poll` 每帧 20ms 预算，避免解码突发阻塞呈现。
 - **存档导入 / 导出（成套槽位）**：把 PC 存档 `0.dat` / `0.png` 推到应用 `filesDir`，启动时 `PrepareSaveRoot` 迁入 `saves/save/0.*`（不覆盖已有槽位）。游戏内齿轮菜单提供「游戏存档导入 / 导出」：面板按纯数字槽位成套展示并勾选 `<slot>.dat` + `<slot>.png`；**导出**将选中槽位通过 `zlib.compressFiles` 打包为单个 `PAL4_saves_<时间戳>.zip`，一次 `DocumentViewPicker.save()` 即可完成，不再逐个选择文件；**导入**支持 ZIP 存档包或散装 `.dat`/`.png`，先全部读入内存做成套校验（缺任一文件且目标目录也无配对时拒绝该槽位，避免半套存档），再按重名策略处理冲突：`自动改名`（默认，分配 0–99 内空闲槽位并自动带入已有配对文件）、`覆盖`、`跳过`，冲突与改名明细在面板状态区显示。文档 URI 与沙箱文件统一用 1 MiB 分块 `readSync`/`writeSync`，`options.offset` 必须按已传输字节推进（固定 0 会反复读文件头导致 ANR），并以 `statSync().size` 作为循环上界。
 - **齿轮设置面板**：左上角 `⚙` 按钮打开 `SettingsMenu`（配置面板居中显示），可切换全屏/窗口模式、开关虚拟按键显示、编辑模式下拖动单个按键位置、按「移动圆盘 / 视角圆盘 / 确认取消 / 战斗按键」四组调整大小、恢复默认布局及存档导入/导出入口。打开配置页时虚拟按键保持可见，便于边调位置/大小边实时预览；点「编辑位置」居中面板切换为「完成编辑」。`PadSettingsService.ets` 把布局和显示覆盖按 `deviceInfo.deviceType` 持久化到 `preferences`，原地更新 `@Observed` 元素属性，由 `@Link` + `@ObjectLink` 实时刷新；默认移动圆盘下移至 `(18, 62)` 避让左上齿轮。**屏幕尺寸必须用 `px2vp(windowRect.width/height)` 换算后传入 `PadSettingsService.init()`**，因为 `.position/.width` 使用 vp，直接传 px 会使右侧视角圆盘与确认/取消键落到屏幕外；布局版本为 6。`SaveManagerView` 用独立全屏 `HitTestMode.Block` 遮罩层屏蔽底层输入，面板按钮保持可点击。
 - **战斗结算页气条适配**：`CombatEndingScoreUpdater::UpdateActorRow` 中「气」的数值与进度条同源（均为 `CurrentStat(8)`），满宽取同排 HP/MP/气三条缓存宽度的最大正值（避免鸿蒙布局未稳定时气条缓存成 45~50dp 的偏小正数导致气值 100/100 时条只有 60%~70%），全非正时回退 `102/800`；`ControlPageView::SetSize` 对结算页 `ImgHp/ImgMp/ImgRage` 进度条强制 `overflow:hidden; clip:always` 并让子 `.sprite.normal` 采用 `width:100%; height:100%`，避免子图保持固定自然宽度溢出父容器导致「气值涨了条不动」。战斗流程与自动战斗规则均沿用上游原版，鸿蒙端无专属自动胜利逻辑。
-- **Steam 资源直下（与 Android 端实现不同）**：Android 端走 Kotlin 的 `SteamCdn`/`SteamDepotDownload`；鸿蒙端用 ArkTS + C++ 独立实现，`entry/src/main/ets/steam/` 负责 CM 登录（账密/手机令牌/扫码）、depot 清单与分块下载、后台 `MODE_TASK_KEEPING` 保活与单条进度通知、Steam 云存档同步，`entry/src/main/cpp/steam_codec/` 提供 LZMA/zlib 解码，4 MiB 分块只读校验后 `rename` 零拷贝安装。首次引导页与游戏内入口均可选「从 Steam 下载资源」，与本地 `PAL4.pal4data` 导入并存；高清 UI 皮肤等运行时资源由 Steam 下载获取，不随源码入库。
+- **Steam 资源直下（与 Android 端实现不同）**：Android 端走 Kotlin 的 `SteamCdn`/`SteamDepotDownload`；鸿蒙端用 ArkTS + C++ 独立实现，`entry/src/main/ets/steam/` 负责 CM 登录（账密/手机令牌/扫码）、depot 清单与分块下载、后台 `MODE_DATA_TRANSFER` 保活与单条进度通知、Steam 云存档同步，`entry/src/main/cpp/steam_codec/` 提供 LZMA/zlib 解码，4 MiB 分块只读校验后 `rename` 零拷贝安装。首次引导页与游戏内入口均可选「从 Steam 下载资源」，与本地 `PAL4.pal4data` 导入并存；高清 UI 独立从 Gitee / GitHub Releases 获取，不随 HAP 打包。
 - **2in1 鼠标/键盘输入**：`Index.ets` 的 `onKeyEvent` 将物理键码经 `ohKeyToSdlKey()` 映射后由 `pal4Input.injectKey()` 注入并同步 `SDL_GetKeyboardState()`，规避 SDL3 OHOS 原生键盘回调在 2in1 上不稳定的问题；`onMouse` 转发右键按下/抬起与相对位移到 `libpal4input.so`，右键拖动位移经 `SDL_USEREVENT(code=2)` 直达 `cameraMouseX/Y`，绕开 `sdl2-compat` 丢失 `SDL_MOUSEMOTION.state` 中 `SDL_BUTTON_RMASK` 的问题（左键仍用于场景交互）。
 
 ## 签名与构建
 
-工程已入库不含签名的 `ohos-app/build-profile.json5` 与 `ohos-app/entry/build-profile.json5`（后者已接入原生 CMake），并提供可分发的占位图标 `AppScope/resources/base/media/app_icon.png`（纯代码生成，非游戏资源）。干净目录可直接打开并构建：
+工程已入库不含签名的 `ohos-app/build-profile.json5` 与 `ohos-app/entry/build-profile.json5`（后者已接入原生 CMake），并提供可分发的占位图标 `AppScope/resources/base/media/app_icon.png`（纯代码生成，非游戏资源）。请先按下文准备原生依赖与着色器工具，再进行以下操作：
 
 1. 用 DevEco Studio（API 16 / 5.0.4）打开 `ohos-app/`（纯英文路径）。
 2. **File → Project Structure → Signing Configs**，勾选 Automatically generate signature，登录华为开发者账号完成自动签名。签名信息只写入本地 `ohos-app/build-profile.json5`，不入库。
@@ -83,7 +83,7 @@ powershell -File ohos-app\build.ps1 -Target pc -PrepareOnly             # 仅切
 
 ### 原生依赖与 `PAL4_BUILDENV_ROOT`
 
-PR 不携带任何预编译 `.so`/`.a` 或第三方源码树。`entry/src/main/cpp/CMakeLists.txt` 优先使用工程本地 `game/ports/harmonyos/thirdparty/prebuilt/`，缺失时回退到 `PAL4_BUILDENV_ROOT`（默认 `F:/BuildEnv`，可用环境变量或 `-DPAL4_BUILDENV_ROOT=<dir>` 覆盖）。所需目录结构：
+仓库不携带任何预编译 `.so`/`.a` 或第三方源码树。`entry/src/main/cpp/CMakeLists.txt` 优先使用工程本地 `game/ports/harmonyos/thirdparty/prebuilt/`，缺失时回退到 `PAL4_BUILDENV_ROOT`（默认 `F:/BuildEnv`，可用环境变量或 `-DPAL4_BUILDENV_ROOT=<dir>` 覆盖）。所需目录结构：
 
 | 依赖 | 版本 | 相对路径（相对于根目录） | 用途 |
 |---|---|---|---|
@@ -95,14 +95,30 @@ PR 不携带任何预编译 `.so`/`.a` 或第三方源码树。`entry/src/main/c
 
 运行时还需将 `libSDL3.so`、`libc++_shared.so`、`libSDL2-2.0.so.0`、`libSDL2_mixer-2.0.so.0` 放入 `ohos-app/entry/libs/arm64-v8a/`。以上依赖均为平台第三方库，从各项目官方发布页获取并按上述目录摆放，不在本仓库分发。
 
+SDL2_mixer 须在同一个前缀下同时提供 `include/SDL2/SDL_mixer.h` 和 `lib/libSDL2_mixer-2.0.so.0`。默认依次检查已选的 sdl2compat、旧版 `thirdparty/ohos-arm64-v8a` 和 BuildEnv 的 sdl2compat。独立安装时传 `-DPAL4_OHOS_MIXER_ROOT=<前缀>`。
+
 ### 着色器与高清 UI 清单生成
 
-- **着色器**：仓库不提供 `generated_shaders/` 编译期中间产物。CMake 默认 `PAL4_OHOS_REGENERATE_SHADERS=AUTO`：若存在 `${PAL4_OHOS_GENERATED_SHADERS}/ohos_shaders.h` 则直接复用，否则自动调用 `glslc --target-env=vulkan1.1` 与 `python3 gen_shaders_header.py` 生成 5 个内嵌 SPIR-V 头文件。鸿蒙电脑无宿主 `.exe` 时，可先在具备 Vulkan SDK（`glslc`）与 Python 3 的机器上执行：
-  ```
-  python tools/portable/stage_harmonyos_steam.py --prepared <高清UI目录>
-  ```
-  或在 CMake 中传 `-DPAL4_OHOS_REGENERATE_SHADERS=ON -DPAL4_GLSLC=<glslc路径> -DPython3_EXECUTABLE=<python路径>`。
-- **高清 UI 清单**：`tools/portable/stage_harmonyos_steam.py` 复用主线 `stage_android_steam.py` 的清单逻辑，将 `cpks.txt`、`ui.tsv`、`hd-ui.json` 写入 `entry/src/main/resources/rawfile/steam/` 并校验 `indexSha256`；**不把 `ui.zip` 打包进 HAP**。运行时 `SteamInstaller.ets` 按 `hd-ui.json` 检查已有资源，需要下载时优先 Gitee，失败回退 GitHub Releases，按随包清单校验版本、大小和 SHA-256；校验失败保留原资源且不写就绪标记。导入完整 `PAL4.pal4data` 仍可离线启动。
+**着色器与 UI 是两条不同的构建路径。** 仓库不附带预编译着色器。新环境请安装宿主机的 Vulkan SDK（glslc）和 Python 3，放到 PATH，或向 CMake 传 `-DPAL4_GLSLC=<glslc路径> -DPython3_EXECUTABLE=<python路径>`。在添加 Vulkan 子项目之前，CMake 统一解析 `PAL4_OHOS_REGENERATE_SHADERS`：
+
+- `AUTO`（默认）：快照完整才复用，否则从源码生成全部着色器。旧构建目录若缓存了 `OFF`，请改为 `-DPAL4_OHOS_REGENERATE_SHADERS=AUTO` 或使用新构建目录。
+- `ON`：强制走宿主编译工具链。
+- `OFF`：只读本地快照，缺件时配置阶段列出文件名。将已构建的 `pal4_harmonyos/ohos_shaders.h` 和 `pal4_harmonyos/vulkan/` 下的 6 个 `.spv`、3 个 `.inc` 放到同一目录（文件名见 [ohos_build_inputs.cmake](ohos_build_inputs.cmake)）。默认目录为本端 `generated_shaders/`，也可用 `-DPAL4_OHOS_GENERATED_SHADERS=<目录>` 指定。
+
+**高清 UI**：从仓库根目录执行 `python tools/portable/prepare_harmonyos_app.py`（Python 3.10+），使用随源码提供的 85 项 `cpks.txt`、`ui.tsv` 与主线 `hd-ui.json`，并校验 UI 清单摘要。仅需重新生成索引时追加 `--ui-dir <高清UI目录>`。无需把 `ui.zip` 放进 HAP。安装时先校验已有 UI，缺失或不匹配才从 Gitee 下载，失败回退 GitHub Releases。完整 `PAL4.pal4data` 仍可离线导入。
+
+### 存档覆盖与回归测试
+
+本地导入按槽位暂存新文件并备份旧文件，再在应用沙箱内逐文件重命名替换，不预先删除旧档。若某个文件替换失败，该文件仍为原件，已替换的同槽文件逆序恢复；新建槽位则撤销已写入的文件。若恢复也失败，停止后续导入，在状态区提示恢复路径，保留 `filesDir/.pal4_import_<时间戳>_backup/`。这是文件操作异常时的回滚，不保证两个文件在进程被强制终止时一起提交。
+
+从仓库根目录执行（CMake 3.22+、Node.js 22.13+）：
+
+```powershell
+cmake -P game/ports/harmonyos/test_build_inputs.cmake
+node --test game/ports/harmonyos/tests/save_import.test.mjs
+```
+
+前者检查快照选择、缺件诊断和 SDL2_mixer 路径；后者在临时目录用宿主文件系统替代平台 API，执行实际存档服务，覆盖自动改名、槽位不足、分块写入、替换与回滚失败。均不接触真实玩家存档，不能替代 HAP 构建与真机回归。
 
 ### 资源导入与文件名后缀
 
@@ -113,8 +129,7 @@ PR 不携带任何预编译 `.so`/`.a` 或第三方源码树。`entry/src/main/c
 - 必须选 **`PAL4.pal4data`**（内含 `gamedata/palactor.cpk` + `mods/openpal4/gamedatas/ui/sprites.txt`）；`gamedata.zip` 缺少高清 UI，会被明确拒绝。
 - 不能硬编码 `/sdcard/Download/...` 直读（API 16 应用无公共目录直读权限），必须经文件选择器授权。
 
-## 下一步（真机扩展验证与 PR）
+## 真机验证范围
 
 1. **真机扩展回归**：已覆盖系统菜单、读档、系统设置、ESC 逐级取消、菜单界面纯触屏交互（虚拟控件自动隐藏）、反馈面板与长时间静置稳定性；剩余战斗（技能、胜负结算）、商店/物品与拼图/小游戏（需推进剧情存档后补测，确认这些界面是否同样无需按键辅助）。
-2. **上游 PR**：仅包含源码与文档，已核对不含预编译 `.so`/`.a`、三方源码树、游戏资源、编译期中间产物、签名材料与含签名的 `build-profile.json5`。
-3. **在线反馈**：端到端已打通（含截图、标记、场景快照、中文说明、设备派生匿名 ID 与服务器回执），详见 [反馈接收器协议](../../../tools/portable/game_feedback_receiver/README.md)。
+2. **在线反馈**：端到端已打通（含截图、标记、场景快照、中文说明、设备派生匿名 ID 与服务器回执），详见 [反馈接收器协议](../../../tools/portable/game_feedback_receiver/README.md)。

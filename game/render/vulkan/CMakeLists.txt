@@ -27,25 +27,18 @@ elseif(WIN32)
 # [PAL4_OHOS 路线] 鸿蒙 NDK 使用 Vulkan 1.1 + OHOS WSI 平台宏。
 elseif(PAL4_OHOS)
     find_library(PAL4_OHOS_VULKAN_LIBRARY vulkan REQUIRED)
-    if(NOT DEFINED PAL4_OHOS_REGENERATE_SHADERS)
-        set(PAL4_OHOS_REGENERATE_SHADERS OFF)
+    # The HarmonyOS port resolves AUTO once for both generated headers and SPIR-V.
+    if(NOT DEFINED PAL4_OHOS_BUILD_SHADERS)
+        message(FATAL_ERROR "Configure HarmonyOS through game/ports/harmonyos/ohos-app/entry/src/main/cpp")
     endif()
-    if(NOT DEFINED PAL4_OHOS_GENERATED_SHADERS)
-        set(PAL4_OHOS_GENERATED_SHADERS "${CMAKE_CURRENT_LIST_DIR}/../../ports/harmonyos/generated_shaders")
-    endif()
-    # [PAL4_OHOS 路线] 默认直接复制预生成 SPIR-V 中间产物，无需宿主 glslc/python3。
-    if(NOT PAL4_OHOS_REGENERATE_SHADERS)
-        macro(pal4_ohos_prebuilt_shader _out _generated)
-            if(NOT EXISTS "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}")
-                message(FATAL_ERROR "Missing pre-generated HarmonyOS shader: ${PAL4_OHOS_GENERATED_SHADERS}/${_generated}")
-            endif()
+    if(NOT PAL4_OHOS_BUILD_SHADERS)
+        function(pal4_ohos_prebuilt_shader _out _generated)
             add_custom_command(OUTPUT "${_out}"
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}" "${_out}"
                 DEPENDS "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}" VERBATIM)
-        endmacro()
+        endfunction()
     else()
-        find_program(PAL4_GLSLC NAMES glslc glslc.exe REQUIRED)
         set(pal4_shader_compiler "${PAL4_GLSLC}" --target-env=vulkan1.1)
     endif()
     set(pal4_shader_include -mfmt=num)

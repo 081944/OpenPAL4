@@ -27,9 +27,10 @@ function(pal4_prefer_local OUT_VAR LOCAL_PATH BUILDENV_PATH)
     endif()
 endfunction()
 
-pal4_prefer_local(PAL4_SDL2COMPAT_ROOT
-    "${PAL4_LOCAL_PREBUILT}/sdl2compat"
+set(PAL4_BUILDENV_SDL2COMPAT
     "${PAL4_BUILDENV_ROOT}/ThirdParty/OHOS_Prebuilt/Diablo/thirdparty-out/arm64-v8a/sdl2compat")
+pal4_prefer_local(PAL4_SDL2COMPAT_ROOT
+    "${PAL4_LOCAL_PREBUILT}/sdl2compat" "${PAL4_BUILDENV_SDL2COMPAT}")
 set(PAL4_HARMONY_PREFIX "${PAL4_SDL2COMPAT_ROOT}")
 
 pal4_prefer_local(PAL4_FFMPEG_ROOT
@@ -45,17 +46,6 @@ pal4_prefer_local(FETCHCONTENT_SOURCE_DIR_PAL4_OPENAL_SOFT
 pal4_prefer_local(FETCHCONTENT_SOURCE_DIR_PAL4_FREETYPE
     "${PAL4_LOCAL_PREBUILT}/sources/freetype-src/freetype-VER-2-13-3"
     "${PAL4_BUILDENV_ROOT}/download/openpal4-deps/freetype-src/freetype-VER-2-13-3")
-
-# [PAL4_OHOS 路线] 鸿蒙电脑无需 .exe 宿主工具：随源码提供 generated_shaders/ 中的
-# 预生成 SPIR-V 字节码与头文件，CMake 直接复制使用，不调用 glslc / python3。
-# 仅在需要重新编译着色器时，才可选探测宿主工具（或由 -DPAL4_GLSLC / -DPython3_EXECUTABLE 指定）。
-set(PAL4_OHOS_GENERATED_SHADERS "${PAL4_PORT_ROOT}/generated_shaders" CACHE PATH
-    "Pre-generated SPIR-V shaders for HarmonyOS (no host exe required)")
-option(PAL4_OHOS_REGENERATE_SHADERS "Regenerate HarmonyOS shaders with glslc/python3 (desktop only)" OFF)
-if(PAL4_OHOS_REGENERATE_SHADERS)
-    find_program(PAL4_GLSLC NAMES glslc glslc.exe)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-endif()
 
 add_subdirectory("${PAL4_PORT_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/pal4_harmonyos")
 
