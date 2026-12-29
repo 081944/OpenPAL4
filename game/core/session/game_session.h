@@ -16,6 +16,7 @@
 #include "core/scripting/script.h"
 #include "core/scripting/script_stack.h"
 #include "core/session/game_services.h"
+#include "core/session/session_probe_files.h"
 #include "core/session/jigsaw_puzzle.h"
 #include "core/scripting/time_script.h"
 #include "core/scripting/script_module_cache.h"
@@ -109,6 +110,9 @@
 #include <set>
 #include <map>
 #include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
 namespace pal4 { class NativeDialogSettingsSnapshot; class DialogManagerState; }
 namespace pal4::portable {
 class DialogAssets;
@@ -227,6 +231,14 @@ public:
     std::ofstream trace;
     std::string last_diagnostic_error;
     bool capture_frame_traces{true}; // 平台可关闭高频JSONL；原脚本调用与错误日志仍保留。
+    SessionProbeFiles snapshots;
+    template<class Write> void Probe(const char* leaf,Write write){
+        snapshots.Record(directory,leaf,write);
+    }
+    void RemoveProbe(const char* leaf){
+        snapshots.Forget(leaf);
+        std::remove((directory+"/"+leaf).c_str());
+    }
     Scene scene;
     Scene instance_scene;
     std::optional<LevelDefinition> level;
@@ -373,6 +385,11 @@ public:
     std::unique_ptr<MediaServices> game_media;
     std::unique_ptr<std::ifstream> ui_package_stream;
     std::unique_ptr<PackageReader> ui_package;
+    // UI layouts/imagesets are requested repeatedly during a single frame
+    // (e.g. opening the System menu). Cache decoded members to avoid LZO
+    // decompression and cpk reads for the same resource.
+    std::unordered_map<std::string, std::vector<std::uint8_t>> ui_member_cache;
+    std::size_t ui_member_cache_bytes{};
     std::unique_ptr<DialogAssets> dialog_assets;
     std::unique_ptr<DialogServices> dialog;
     TradeOwner trade;

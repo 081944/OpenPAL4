@@ -21,8 +21,7 @@ std::vector<std::uint8_t> PendingFrameCapture::ReadViewport() {
 
 bool PendingFrameCapture::CanRestore() const noexcept {
     const auto& s = *impl_;
-    const auto* surface = dynamic_cast<const SurfaceHost*>(&s.host);
-    return s.recorded && surface && surface->CanRestoreScene() && surface->format() == s.format;
+    return s.recorded && s.host.canWriteMainImage() && s.host.format() == s.format;
 }
 
 // The scene buffer holds the original swapchain pixels, before CPU scaling.

@@ -142,6 +142,32 @@ int main(int argc, char** argv) {
                   1000u + static_cast<std::uint32_t>(mp)) ==
                   static_cast<float>(player.CurrentStat(9u)),
                   "CA_MP query did not read actual Player current MP");
+            const auto rage=FieldIndex(basic,"CA_RAGE");
+            const auto rage_token=2000u+static_cast<std::uint32_t>(BindingIndex(bindings,"CA_RAGE"));
+            for(auto* chain:{&player_chain,&monster_chain}) {
+                const auto id=chain->ActorId();
+                Check(chain->WriteEventAttribute(id,rage_token,std::bit_cast<std::uint32_t>(27.75f))==27 &&
+                      chain->QueryCurrentStat(8u)==27u &&
+                      chain->ReadEventAttribute(id,1000u+static_cast<std::uint32_t>(rage))==27.f,
+                      "CA_RAGE did not update and read live current rage");
+                Check(chain->WriteEventAttribute(id,rage_token,std::bit_cast<std::uint32_t>(150.f))==100 &&
+                      chain->QueryCurrentStat(8u)==100u,
+                      "CA_RAGE did not use original current-rage clamp");
+            }
+            const auto east_f=2000u+static_cast<std::uint32_t>(BindingIndex(bindings,"EAST_F"));
+            for(auto* chain:{&player_chain,&monster_chain}) {
+                unsigned changes=0,cleans=0;
+                const auto write=[&](float value){return chain->WriteEventAttribute(chain->ActorId(),east_f,
+                    std::bit_cast<std::uint32_t>(value),[&](std::uint32_t group){
+                        Check(group==44u && chain->QueryStatus(5u)==0u,"EAST_F cleanup order");++cleans;
+                    },{},[&](std::uint32_t group,std::int32_t,std::int32_t current){
+                        Check(group==5u && chain->QueryStatus(5u)==static_cast<std::uint32_t>(current),"EAST_F event state");++changes;
+                    });};
+                Check(write(1.f)==1 && chain->QueryStatus(5u)==1u && chain->HasOnlyBase(),"EAST_F activation");
+                Check(write(1.f)==1 && changes==1u,"unchanged EAST_F sent notification");
+                Check(write(2.f)==1 && changes==2u,"invalid EAST_F must preserve state but notify");
+                Check(write(0.f)==0 && changes==3u && cleans==1u && chain->HasOnlyBase(),"EAST_F clear");
+            }
             const auto speed_binding=BindingIndex(bindings,"CA_SPEED");
             const auto speed_before=std::bit_cast<std::int32_t>(monster.CurrentPropertyWord(6u));
             unsigned speed_events=0;
@@ -515,6 +541,7 @@ int main(int argc, char** argv) {
             CheckForward(player_chain.Forward68(player_id, std::span(arguments).first(3)));
             CheckForward(player_chain.Forward84(player_id, std::span(arguments).first(1)));
             CheckForward(player_chain.Forward88(player_id, std::span(arguments).first(1)));
+            CheckForward(player_chain.Forward92(player_id, std::span(arguments).first(1)));
             CheckForward(player_chain.Forward104(player_id, arguments));
             CheckForward(player_chain.Forward108(player_id, arguments));
             bool unsupported = false;

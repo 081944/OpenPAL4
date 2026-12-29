@@ -10,7 +10,11 @@
 #include "core/base/random_number_generator.h"
 #include <stdexcept>
 #include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pal4::portable {
@@ -67,7 +71,38 @@ void TestCombatNormalAttackEffects(CombatActorRegistry& registry,ChapterCombatSy
         if(damage.main<=-1.0f){rng.Seed(seed);hit_seed=seed;found=true;}
     }
     Check(found);
-    (void)effects.Handle(task,base+target*stride);
+    // S0.1: bracket the production damage trace; never re-evaluate a formula to
+    // guess what Handle returned. Seed search is outside both measurements.
+    const auto handle_hit=[&](const char* name){
+        const auto enabled=std::getenv("PAL4_MOD_S0_COMBAT");
+        if(!enabled || std::string_view(enabled)!="1"){
+            (void)effects.Handle(task,base+target*stride);
+            return;
+        }
+        const auto previous=std::clog.precision(std::numeric_limits<float>::max_digits10);
+        struct Precision {std::streamsize old;~Precision(){std::clog.precision(old);}} precision{previous};
+        auto shadow=rng;
+        const auto source_hp=read(source),target_hp=read(target);
+        const auto prior=reactions;
+        const auto first=events.names.size();
+        std::clog<<"s0-combat begin case="<<name<<" seed="<<hit_seed
+                 <<" attacker_hp_before="<<source_hp<<" target_hp_before="<<target_hp<<'\n';
+        (void)effects.Handle(task,base+target*stride);
+        // Seed leaves the index at 624. Verify the entire post-state against
+        // a private copy, rejecting wraps rather than counting modulo 624.
+        const auto samples=rng.Index();
+        Check(samples>0u && samples<=RandomNumberGenerator::kStateCount);
+        for(std::uint32_t i=0;i<samples;++i)(void)shadow.Next();
+        Check(shadow.Capture()==rng.Capture());
+        Check(events.names.size()==first+1u && events.names.back()=="ae_physical_attack");
+        std::clog<<"s0-combat end samples="<<samples<<" attacker_hp_after="<<read(source)
+                 <<" target_hp_after="<<read(target)<<" reflected_hp_loss="<<source_hp-read(source)
+                 <<" reflection_blocked="<<actor_services.BlocksReflectedDamage(source)
+                 <<" ae_physical_attack="<<events.names.size()-first
+                 <<" wounded="<<reactions.wounded-prior.wounded<<" miss="<<reactions.miss-prior.miss
+                 <<" fend="<<reactions.fend-prior.fend<<std::endl;
+    };
+    handle_hit("hit");
     Check(read(target)<saved_hp && reactions.wounded==1u && events.names==std::vector<std::string>{"ae_physical_attack"});
 
     // Real normal attack calls target slot36 and then AddValue7; the C2
@@ -80,7 +115,7 @@ void TestCombatNormalAttackEffects(CombatActorRegistry& registry,ChapterCombatSy
     try {
         Check(property.SetSecondaryStatus(2u,clear,{})==2u);
         stage="C2 real normal hit";rng.Seed(hit_seed);
-        (void)effects.Handle(task,base+target*stride);
+        handle_hit("c2_blocked");
         stage="C2 blocked HP check";Check(read(target)==saved_hp);
         stage="C2 one-shot consumed";
         Check(property.SetCurrentStat(7u,saved_hp-1)==saved_hp-1 && read(target)==saved_hp-1);

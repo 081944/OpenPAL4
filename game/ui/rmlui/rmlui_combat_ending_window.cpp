@@ -36,6 +36,7 @@ struct RmlCombatEndingWindow::Impl final:pal4::ICombatEndingWindowVisibilityRunt
     std::vector<portable::UiControlDefinition> definitions;
     std::array<std::uint32_t,180> image{};
     std::map<std::string,std::uint32_t,std::less<>> controls;
+    std::map<std::uint32_t,float> original_bar_widths;
     portable::ChapterCombatReport report;
     std::array<std::uint32_t,6> callback_words{};
     std::uint32_t next_control{},next_hint{},prize{};
@@ -129,7 +130,10 @@ struct RmlCombatEndingWindow::Impl final:pal4::ICombatEndingWindowVisibilityRunt
     }
     void SetClippedByParent(std::uint32_t id,bool value)override{view.view->SetClipped(view.Name(id),value);}
     float GetYPosition(std::uint32_t id)override{return view.RelativeY(id);}
-    float GetWidth(std::uint32_t id)override{return view.RelativeWidth(id);}
+    float GetWidth(std::uint32_t id)override{
+        // Setup reads the full HP/MP/rage widths once, before any score fill.
+        return original_bar_widths.try_emplace(id,view.RelativeWidth(id)).first->second;
+    }
     CombatUiPosition GetPosition(std::uint32_t id,std::uint32_t mode)override{
         if(mode>1u)throw std::invalid_argument("Ending position mode");
         const auto pos=mode?view.Position(id):view.view->RelativePosition(view.Name(id));
@@ -169,6 +173,10 @@ struct RmlCombatEndingWindow::Impl final:pal4::ICombatEndingWindowVisibilityRunt
     void Retire(){
         if(prize){(void)router.Unsubscribe(prize);prize=0u;}
         for(unsigned i=0;i<4u;++i){auto& hint=image[(684u+4u*i)/4u];if(hint){services.releaseHint(hint);hint=0u;}}
+        // The page is shared by consecutive battles. Without restoring these,
+        // two half-HP victories would display 50%, then 25%.
+        for(const auto& [id,width]:original_bar_widths)view.RelativeWidth(id,width);
+        original_bar_widths.clear();
     }
     void Close(){if(closed)return;if(visible)(void)pal4::CombatEndingWindowVisibility::Update(owner,0u,0u,*this,*this);queue.Clear();Retire();closed=true;}
 };

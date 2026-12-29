@@ -11,7 +11,7 @@
 #include "core/scene/machine_task_owner.h"
 #include "core/scene/machine_camera_runtime.h"
 #include "core/scene/machine_script_runtime.h"
-namespace pal4 { class IGobMachineInventoryRuntime; }
+namespace pal4 { class IGobMachineInventoryRuntime; struct PalActorControlState; }
 namespace pal4::portable {
 class SceneMinimap;
 // Marker clumps also use the base model and its atomic distance plugin.
@@ -114,6 +114,7 @@ public:
     bool IsVisible(std::string_view name) const;
     bool ResetConfiguration(std::string_view name);
     bool SetResearch(std::string_view name,bool enabled);
+    void RevealHidden(const PalActorControlState& control,Point3 position,float radius);
     std::optional<std::size_t> FindInteraction(Point3 position,float vertical_radius);
     InteractionHint PreviewInteraction(Point3 position,float vertical_radius,std::uint32_t actor_index) const;
     bool InteractionEnabled(std::size_t index) const;

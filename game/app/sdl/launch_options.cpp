@@ -1,4 +1,5 @@
 #include "launch_options.h"
+#include "../../../launcher/core/render_scale.h"
 #include "player_host.h"
 #include "taiping_test_options.h"
 #include <algorithm>
@@ -120,6 +121,8 @@ bool ParseScenarioOption(LaunchOptions& o,const std::string& arg,const auto& val
 }
 LaunchOptions ParseLaunchOptions(int argc,char** argv,const PlayerHost& host){
     LaunchOptions o;
+    if(const auto* scale=std::getenv("PAL4_RENDER_SCALE_PERCENT"))
+        o.renderScalePercent=ParseRenderScalePercent(scale);
     bool explicit_save_root=false,explicit_logs=false,play_requested=false;
     const auto defaults=host.Defaults();
     o.data=defaults.data;o.logs=defaults.logs;o.save_root=defaults.saves;o.rmlui_data=defaults.ui;
@@ -139,6 +142,12 @@ LaunchOptions ParseLaunchOptions(int argc,char** argv,const PlayerHost& host){
             continue;
         }
         const auto value=[&](){if(++i>=argc)throw std::invalid_argument("missing value for "+arg);return std::string(argv[i]);};
+        if(arg=="--render-scale-percent"){
+            o.renderScalePercent=ParseRenderScalePercent(value());
+            if(!o.renderScalePercent)
+                throw std::invalid_argument("--render-scale-percent requires 50, 67, 75, 85 or 100");
+            continue;
+        }
 #ifdef _WIN32
 #ifdef PAL4_VULKAN_MATERIAL_STUDY
         if(arg=="--material-study" || arg=="--material-export"){
@@ -283,7 +292,7 @@ LaunchOptions ParseLaunchOptions(int argc,char** argv,const PlayerHost& host){
         o.test_combat_inputs || o.test_position)))
         throw std::invalid_argument("--test-scene-trap-contact requires two routes and hidden private slot 0");
     const bool conflictingTitleInput=o.test_about_input || o.test_cast_input;
-#elif defined(PAL4_DESKTOP_LINUX) || defined(PAL4_DESKTOP_MACOS)
+#elif defined(PAL4_DESKTOP_LINUX) || defined(PAL4_DESKTOP_MACOS) || defined(PAL4_OHOS)
     const bool conflictingTitleInput=!o.test_title_load.empty();
 #endif
 #if PAL4_SDL_DESKTOP_INPUT

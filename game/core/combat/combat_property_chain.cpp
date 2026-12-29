@@ -30,6 +30,7 @@ constexpr std::uint32_t kMonsterImageBytes = 0x490u;
 constexpr std::uint32_t kPropertyOwnerOffset = 796u;
 constexpr std::uint32_t kPropertyRootOffset = 800u;
 
+constexpr std::uint32_t kEastCOneVtable = 0x846290u;
 constexpr std::uint32_t kEastCTwoVtable = 0x8463f0u;
 constexpr std::uint32_t kEastCThreeVtable = 0x846550u;
 constexpr std::uint32_t kEastCFiveVtable = 0x8466b0u;
@@ -44,7 +45,7 @@ bool IsPrimaryStatusVtable(std::uint32_t table) {
 // participate in primary status removal when wrappers are interleaved.
 int StatusGroup(std::uint32_t table) {
     if (IsPrimaryStatusVtable(table)) return 1;
-    if (table == kEastCTwoVtable || table == kEastCThreeVtable ||
+    if (table == kEastCOneVtable || table == kEastCTwoVtable || table == kEastCThreeVtable ||
         table == kEastCFourVtable || table == kEastCFiveVtable) return 2;
     if (table == 0x847f70u || table == 0x846c30u || table == 0x846ad0u ||
         table == 0x846970u || table == 0x846810u) return 8;
@@ -65,6 +66,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
     CombatActorRegistry& registry;
     const std::uint32_t actor_id;
     CombatActorRegistry::Lease lease;
+    ReflectHealth reflect;
     ObjectMemory memory;
     std::uint32_t actor_image{};
     std::uint32_t actor_image_bytes{};
@@ -185,7 +187,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
 
     std::uint32_t CreateStatus(std::uint32_t group, std::uint32_t variant) {
         if (group > 8u || (variant != 0u &&
-            !(group == 1u && variant <= 6u) && !(group == 8u && variant <= 5u) && !(group == 2u && (variant == 2u || variant == 3u || variant == 4u || variant == 5u)))) {
+            !(group == 1u && variant <= 6u) && !(group == 8u && variant <= 5u) && !(group == 2u && variant <= 5u))) {
             throw std::logic_error("Combat status property variant is not bound: group=" +
                 std::to_string(group) + " variant=" + std::to_string(variant));
         }
@@ -333,7 +335,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
             throw std::invalid_argument("foreign Combat property notification target");
         const auto table = memory.ReadDword(node);
         if (table == base_vtable) {
-            if (slot != 28u && slot != 32u && slot != 36u && slot != 40u && slot != 44u && slot != 48u && slot != 52u && slot != 56u && slot != 60u && slot != 64u && slot != 68u && slot != 72u && slot != 76u && slot != 80u && slot != 84u && slot != 88u && slot != 96u && slot != 100u && slot != 104u && slot != 108u)
+            if (slot != 28u && slot != 32u && slot != 36u && slot != 40u && slot != 44u && slot != 48u && slot != 52u && slot != 56u && slot != 60u && slot != 64u && slot != 68u && slot != 72u && slot != 76u && slot != 80u && slot != 84u && slot != 88u && slot != 92u && slot != 96u && slot != 100u && slot != 104u && slot != 108u)
                 throw std::invalid_argument("unsupported Combat base property notification");
             return PreservedRegisters();
         }
@@ -354,6 +356,7 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
         if (slot == 64u) return ScriptPropertyForwarders::Forward64(node, arguments, *this);
         if (slot == 68u) return ScriptPropertyForwarders::Forward68(node, arguments, *this);
         if (slot == 88u) return ScriptPropertyForwarders::Forward88(node, arguments, *this);
+        if (slot == 92u) return ScriptPropertyForwarders::Forward92(node, arguments, *this);
         if (slot == 60u)
             return ScriptPropertyForwarders::Forward60(node, arguments, *this);
         if (slot == 96u)
@@ -382,6 +385,12 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
         throw std::logic_error("Combat status value callback is outside the bound M01 path");
     }
 
+    // 0x56dab0: EAST_C1 records the source for physical attacks and stunts only.
+    bool ArmMirror(std::uint32_t node, std::uint32_t source) {
+        if (memory.ReadDword(node) != kEastCOneVtable) return false;
+        memory.WriteDword(node + 12u, source);
+        return true;
+    }
     std::int32_t ReadCurrentStat(std::uint32_t index) const {
         if (registry.Kind(actor_id) == CombatActorKind::monster)
             return registry.Monster(actor_id).CurrentStat(index);
@@ -393,6 +402,22 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
         if(index==7u){
             const auto current=std::bit_cast<std::uint32_t>(ReadCurrentStat(7u));
             for(auto node=root;node!=base_node;node=memory.ReadDword(node+8u)){
+                if(memory.ReadDword(node)==kEastCOneVtable){
+                    // 0x56dac0: only a negative HP change consumes the pending source.
+                    const auto source=memory.ReadDword(node+12u);
+                    const auto delta=std::bit_cast<std::int32_t>(std::bit_cast<std::uint32_t>(value)-current);
+                    if(source && delta<0){
+                        // Disarm before routing through the other actor's property chain
+                        // so two mirrors cannot recursively bounce a single hit forever.
+                        memory.WriteDword(node+12u,0u);
+                        if(source!=actor_id && registry.Contains(source)){
+                            if(!reflect)throw std::logic_error("Combat mirror health callback is not bound");
+                            reflect(source,delta);
+                            value=std::bit_cast<std::int32_t>(current);
+                        }
+                    }
+                    continue;
+                }
                 if ((memory.ReadDword(node)==kEastCThreeVtable || memory.ReadDword(node)==kEastCTwoVtable) && memory.ReadDword(node+12u)) {
                     memory.WriteDword(node+12u,0u);
                     return 0;
@@ -444,8 +469,10 @@ struct CombatPropertyChainOwner::Impl final : IScriptObjectFactoryRuntime,
 };
 
 CombatPropertyChainOwner::CombatPropertyChainOwner(CombatActorRegistry& registry,
-                                                   std::uint32_t actor_id)
-    : impl_(std::make_unique<Impl>(registry, actor_id)) {}
+                                                   std::uint32_t actor_id, ReflectHealth reflect)
+    : impl_(std::make_unique<Impl>(registry, actor_id)) {
+    impl_->reflect=std::move(reflect);
+}
 CombatPropertyChainOwner::~CombatPropertyChainOwner() = default;
 std::uint32_t CombatPropertyChainOwner::ActorId() const noexcept { return impl_->actor_id; }
 std::uint32_t CombatPropertyChainOwner::ActorImage() const noexcept { return impl_->actor_image; }
@@ -587,7 +614,7 @@ std::uint32_t CombatPropertyChainOwner::SetSecondaryStatus(
     const std::function<void(std::uint32_t,std::uint32_t)>& notify) {
     const auto previous=Query252();
     const auto current=value<=6u?value:previous;
-    if(current!=0u && current!=2u && current!=3u && current!=4u && current!=5u)
+    if(current>5u)
         throw std::logic_error("Combat secondary status variant is not bound: "+std::to_string(current));
     if(current==0u && !cleanup)
         throw std::logic_error("Combat secondary status zero requires skill cleanup");
@@ -699,6 +726,7 @@ ScriptForwardResult CombatPropertyChainOwner::Forward36(std::uint32_t actor_id,
     impl_->RequireRoot(root);
     // Native C2 slot 36 dispatches immunity before arming the one-shot HP gate.
     for (auto node = root; node != impl_->base_node; node = impl_->memory.ReadDword(node + 8u)) {
+        if (impl_->ArmMirror(node,arguments[1])) return {};
         if (impl_->memory.ReadDword(node) != kEastCTwoVtable) continue;
         if (!immunity) throw std::logic_error("Combat EAST_C2 immunity event is not bound");
         immunity();
@@ -715,7 +743,12 @@ ScriptForwardResult CombatPropertyChainOwner::Forward76(std::uint32_t actor_id,s
     impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward76(PropertyRoot(),arguments,*impl_);
 }
 ScriptForwardResult CombatPropertyChainOwner::Forward44(std::uint32_t actor_id,std::span<const std::uint32_t> arguments) {
-    impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward44(PropertyRoot(),arguments,*impl_);
+    impl_->CheckActor(actor_id);
+    if(arguments.size()!=2u)throw std::invalid_argument("Combat received stunt notification arguments");
+    const auto root=PropertyRoot();
+    for(auto node=root;node!=impl_->base_node;node=impl_->memory.ReadDword(node+8u))
+        if(impl_->ArmMirror(node,arguments[1]))return {};
+    return ScriptPropertyForwarders::Forward44(root,arguments,*impl_);
 }
 ScriptForwardResult CombatPropertyChainOwner::Forward40(std::uint32_t actor_id,
     std::span<const std::uint32_t> arguments, const std::function<void()>& immunity) {
@@ -759,6 +792,9 @@ ScriptForwardResult CombatPropertyChainOwner::Forward64(std::uint32_t actor_id,s
 ScriptForwardResult CombatPropertyChainOwner::Forward88(std::uint32_t actor_id,std::span<const std::uint32_t> arguments) {
     impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward88(PropertyRoot(),arguments,*impl_);
 }
+ScriptForwardResult CombatPropertyChainOwner::Forward92(std::uint32_t actor_id,std::span<const std::uint32_t> arguments) {
+    impl_->CheckActor(actor_id);return ScriptPropertyForwarders::Forward92(PropertyRoot(),arguments,*impl_);
+}
 ScriptForwardResult CombatPropertyChainOwner::Forward104(
     std::uint32_t actor_id, std::span<const std::uint32_t> arguments) {
     impl_->CheckActor(actor_id);
@@ -794,6 +830,7 @@ float CombatPropertyChainOwner::ReadEventAttribute(
     const auto& field = impl_->basic_fields[index];
     if (field.name == "EAST_I") return static_cast<float>(QueryStatus(8u));
     if (field.name == "CA_HP") return static_cast<float>(impl_->ReadCurrentStat(7u));
+    if (field.name == "CA_RAGE") return static_cast<float>(impl_->ReadCurrentStat(8u));
     if (field.name == "CA_MP") return static_cast<float>(impl_->ReadCurrentStat(9u));
     const auto offset = field.slot_offset - 0x658u;
     if (offset % 4u || offset / 4u >= impl_->ActorState().current.size())
@@ -838,6 +875,32 @@ std::int32_t CombatPropertyChainOwner::WriteEventAttribute(
         }
         return static_cast<std::int32_t>(result);
     }
+    if (binding.name == "EAST_F") {
+        // Native ProcessPropertyAction5: state 5 accepts 0/1, signals
+        // changes even for rejected values, and zero cleans condition 44.
+        constexpr std::uint32_t group=5u;
+        const auto value=static_cast<std::uint32_t>(TruncateSkillFloat(std::bit_cast<float>(value_bits)));
+        const auto previous=QueryStatus(group);
+        const auto current=value<=1u?value:previous;
+        if(current==0u && !conditional_cleanup)
+            throw std::logic_error("Combat EAST_F zero requires skill cleanup");
+        if(previous!=value){
+            if(current!=previous){
+                if(impl_->registry.Kind(actor_id)==CombatActorKind::player)
+                    impl_->registry.Player(actor_id).WriteResetStateRaw(group,current);
+                else impl_->registry.Monster(actor_id).WriteResetStateRaw(group,current);
+            }
+            if(state_notify)state_notify(group,previous,current);
+        }
+        const auto result=QueryStatus(group);
+        if(result==0u){
+            if(!conditional_cleanup)throw std::logic_error("Combat EAST_F zero requires skill cleanup");
+            conditional_cleanup(44u);
+        }
+        // The native group-5 factory returns an empty handle for either value.
+        ScriptPropertyChain::PropagateByValue(PropertyRoot(),std::bit_cast<std::int32_t>(impl_->actor_image),group,*impl_);
+        return std::bit_cast<std::int32_t>(result);
+    }
     if (binding.name == "EAST_E") {
         const auto value=static_cast<double>(std::bit_cast<float>(value_bits));
         std::uint32_t integer_bits{};
@@ -868,13 +931,13 @@ std::int32_t CombatPropertyChainOwner::WriteEventAttribute(
         }
         return std::bit_cast<std::int32_t>(QueryStat(index));
     }
-    if (binding.name == "CA_HP" || binding.name == "CA_MP") {
+    if (binding.name == "CA_HP" || binding.name == "CA_RAGE" || binding.name == "CA_MP") {
         const auto value = static_cast<double>(std::bit_cast<float>(value_bits));
         std::uint32_t integer_bits{};
         constexpr double kInt64Limit = 9223372036854775808.0;
         if (std::isfinite(value) && value >= -kInt64Limit && value < kInt64Limit)
             integer_bits = static_cast<std::uint32_t>(static_cast<std::int64_t>(value));
-        const auto stat = binding.name == "CA_HP" ? 7u : 9u;
+        const auto stat = binding.name == "CA_HP" ? 7u : binding.name == "CA_RAGE" ? 8u : 9u;
         return impl_->SetCurrentStat(stat, std::bit_cast<std::int32_t>(integer_bits));
     }
     const auto field = std::find_if(impl_->binding_fields.begin(),

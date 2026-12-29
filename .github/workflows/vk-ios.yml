@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'assets/branding/openpal4-ios.png'
       - 'game/**'
       - '!game/ports/**'
       - 'game/ports/cmake/**'
@@ -26,9 +27,19 @@ permissions:
   contents: read
 
 jobs:
+  pad-tracking:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise pad editing and landscape frame recovery on iPad Simulator
+        run: python3 -B launcher/ports/ios/tests/run_pad_simulator.py --extra-check game/ports/ios/tests/landscape_frame_tests.mm
+
   build:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "修复「关于」正文和游戏数据缺失提示的中文乱码。动态几何改为分页上传，不降低画质。下载后请用已配置的自签工具安装。"
+      release_notes: "修复从竖屏启动器进入横屏游戏后画面裁切、右侧黑屏和底部菜单显示不全的问题，切回前台时重新校正画面。请沿用原自签工具和签名身份覆盖安装，不要卸载旧版。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

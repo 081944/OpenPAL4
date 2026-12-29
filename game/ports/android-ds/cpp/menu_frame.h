@@ -32,7 +32,7 @@ public:
             SetMenuViewport(device_,{});
             return true;
         }
-        const auto area = ActiveViewport(device_);
+        const auto area = ProjectionViewport(device_);
         const int width = int(area.extent.width), height = int(area.extent.height);
         ui.SetLogicalSize(width,height);
         std::shared_ptr<PendingFrameCapture> capture;

@@ -45,6 +45,11 @@ jobs:
         run: |
           c++ -std=c++20 game/ports/android-ds/tests/battle_selector_tests.cpp -o "$RUNNER_TEMP/battle-selector"
           "$RUNNER_TEMP/battle-selector"
+      - name: Verify shared launcher before packaging
+        shell: bash
+        run: |
+          python -B launcher/ui/generate.py --check
+          python -B launcher/tests/test_home_layout.py
       - name: Android arm64 (unsigned)
         if: matrix.platform == 'android' || matrix.platform == 'android-ds'
         env:

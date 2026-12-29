@@ -25,6 +25,13 @@ public:
     bool CanRestore() const noexcept;
     void Restore() const;
 #endif
+    // Optional Switch scene-only path. A recoverable image allocation failure
+    // leaves the original buffer usable. Always retain at native size.
+    bool TryEnableSceneImage();
+#if defined(__SWITCH__) || defined(PAL4_TEST_GPU_SCENE_CAPTURE)
+    // Checks backing compatibility only, not whether its submission retired.
+    bool SceneImageReady() const noexcept;
+#endif
     void Record(bool resumeAttachments=false);
     std::vector<std::uint8_t> Complete();
 private:

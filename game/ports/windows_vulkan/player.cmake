@@ -19,22 +19,24 @@ target_sources(pal4-windows-vulkan PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../app/
 target_sources(pal4-windows-vulkan PRIVATE "${CMAKE_CURRENT_LIST_DIR}/player_host.cpp" "${CMAKE_CURRENT_LIST_DIR}/feedback_upload.cpp")
 set(_repo "${CMAKE_CURRENT_LIST_DIR}/../../..")
 set(_launcher "${_repo}/launcher")
+include("${_repo}/assets/branding/windows.cmake")
+pal4_windows_icon(pal4-windows-vulkan)
 include("${_launcher}/build_info.cmake")
 pal4_launcher_build_info(pal4-windows-vulkan)
 include("${_launcher}/ports/windows/windows_launcher.cmake")
 pal4_embed_windows_installer(pal4-windows-vulkan)
+pal4_windows_launcher_lan(pal4-windows-vulkan)
 target_sources(pal4-windows-vulkan PRIVATE
     "${_launcher}/ports/windows/launcher.cpp" "${_launcher}/ports/windows/jobs.cpp"
     "${_launcher}/ports/windows/crash.cpp" "${_launcher}/ports/windows/paint.cpp"
     "${_launcher}/core/update/update_manifest.cpp" "${_launcher}/core/import/data_import.cpp")
 target_include_directories(pal4-windows-vulkan PRIVATE "${_repo}" "${_repo}/game")
 target_link_libraries(pal4-windows-vulkan PRIVATE gdiplus comctl32 uuid)
-set(PAL4_WINDOWS_UPDATE_REPOSITORY "betesla/OpenPAL4" CACHE STRING "Gitee owner/repository for Windows updates")
 # Keep explicit -D overrides, but don't pin a file-derived version in CMakeCache.
 if(NOT DEFINED PAL4_LAUNCHER_VERSION)
     pal4_read_port_version(windows PAL4_LAUNCHER_VERSION)
 endif()
-target_compile_definitions(pal4-windows-vulkan PRIVATE PAL4_WINDOWS_UPDATE_REPOSITORY="${PAL4_WINDOWS_UPDATE_REPOSITORY}" PAL4_LAUNCHER_VERSION="${PAL4_LAUNCHER_VERSION}")
+target_compile_definitions(pal4-windows-vulkan PRIVATE PAL4_LAUNCHER_VERSION="${PAL4_LAUNCHER_VERSION}")
 target_compile_definitions(pal4-windows-vulkan PRIVATE PAL4_TEST_VERSION="windows-vulkan-experimental")
 target_include_directories(pal4-windows-vulkan PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}" "${PAL4_SDL_MIXER_INCLUDE}" "${PAL4_MPV_INCLUDE}")

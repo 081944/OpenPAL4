@@ -20,7 +20,7 @@ final class PlatformDisplay {
 
     static Runnable addSettings(LauncherSettingsDialog dialog) {
         SharedPreferences prefs = AndroidGameSettings.displaySettings(dialog.getContext());
-        CompoundButton option = dialog.toggle(LauncherSettingsDialog.GRAPHICS, "双屏模式",
+        CompoundButton option = dialog.toggle(LauncherSettings.MSAA.section, "双屏模式",
             "在副屏显示地图、队伍和菜单。", prefs.getBoolean(ENABLED, false));
         return () -> prefs.edit().putBoolean(ENABLED, option.isChecked()).apply();
     }

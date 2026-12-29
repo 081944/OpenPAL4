@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'assets/branding/openpal4.icns'
       - 'game/**'
       - '!game/ports/**'
       - 'game/ports/cmake/**'
@@ -30,5 +31,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: macos
-      release_notes: "新增 F10 辅助面板快捷键、调试开关和自动安装重启，修复关于页中文乱码，优化动态几何上传。旧版若只显示 ZIP，请先手动替换应用。"
+      release_notes: "新增局域网游戏数据互传和存档自动同步，支持双音频 CPK 和旧版散文件。新增场景渲染缩放，界面保持原生分辨率；修复缩放截图裁切及异常中断后的音频暂存回收。请按本机芯片类型选择对应的安装包。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

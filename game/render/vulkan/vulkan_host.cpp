@@ -6,6 +6,9 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -50,15 +53,16 @@ struct SurfaceHost::Impl {
     VkSurfaceKHR surface{};
     VkPhysicalDevice physical{};
     VkDevice device{};
+    // [PAL4_OHOS 启用] 持久化管线缓存：仅当 HostPolicy::pipelineCachePath 非空时创建。
+    // 缓存头部携带 vendor/device/pipelineCacheUUID，加载前校验以兼容驱动升级与换机。
+    VkPipelineCache pipelineCache{};
     VkQueue queue{};
     std::uint32_t family{};
     VkSwapchainKHR swapchain{};
     VkFormat format{};
     VkPresentModeKHR presentMode=VK_PRESENT_MODE_FIFO_KHR;
     VkExtent2D extent{},createdDrawable{};
-#ifdef PAL4_ANDROID_DUAL_SCREEN
-    bool canRestore{};
-#endif
+    bool writableMainImage{};
     std::vector<VkImage> images;
     std::vector<VkImageView> views;
     std::vector<VkSemaphore> finished;
@@ -96,8 +100,23 @@ struct SurfaceHost::Impl {
     std::uint32_t imageIndex{};
     bool frame{}, offscreen{}, needsResize{}, uncappedPresentation{}, compositorRotating{};
 
+    // [PAL4_OHOS 启用] 把已编译的 GPU 管线机器码写回应用沙箱，供下次启动复用。
+    void SavePipelineCache() noexcept {
+        if (!device || !pipelineCache || policy.pipelineCachePath.empty()) return;
+        std::size_t size = 0;
+        if (vkGetPipelineCacheData(device, pipelineCache, &size, nullptr) != VK_SUCCESS || !size) return;
+        std::vector<std::uint8_t> bytes(size);
+        if (vkGetPipelineCacheData(device, pipelineCache, &size, bytes.data()) != VK_SUCCESS) return;
+        bytes.resize(size);
+        std::error_code ec;
+        std::filesystem::create_directories(policy.pipelineCachePath.parent_path(), ec);
+        std::ofstream out(policy.pipelineCachePath, std::ios::binary | std::ios::trunc);
+        if (out) out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
     ~Impl() {
         if (device) vkDeviceWaitIdle(device);
+        SavePipelineCache();
+        if (device && pipelineCache) vkDestroyPipelineCache(device, pipelineCache, nullptr);
         DestroySwapchain();
         for(auto& item:slots){
             if(device && item.fence)vkDestroyFence(device,item.fence,nullptr);
@@ -142,7 +161,7 @@ struct SurfaceHost::Impl {
         if (!drawable.width || !drawable.height) return false;
         VkSurfaceCapabilitiesKHR caps{};
         if (!SurfaceQuery(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps), "surface capabilities")) return false;
-        const auto size=SwapchainSize(caps,drawable,policy.followDrawableSize);
+        const auto size=SwapchainSize(caps,drawable,policy.followDrawableSize,policy.renderScalePercent);
         if (!size.width || !size.height) return false;
         std::uint32_t count{};
         if (!SurfaceQuery(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr), "surface format count")) return false;
@@ -163,10 +182,11 @@ struct SurfaceHost::Impl {
         if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
             throw std::runtime_error("Vulkan surface does not support frame readback");
         info.imageExtent=size; info.imageArrayLayers=1; info.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-#ifdef PAL4_ANDROID_DUAL_SCREEN
-        canRestore = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
-        if (canRestore) info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+#ifdef PAL4_TEST_GPU_SCENE_CAPTURE
+        if(!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+            throw std::runtime_error("GPU scene capture test requires a transfer destination");
 #endif
+        info.imageUsage|=caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         info.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform=caps.currentTransform;
         // The scene and UI use window coordinates. Identity lets the compositor orient the frame.
@@ -210,6 +230,7 @@ struct SurfaceHost::Impl {
             Check(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore), "create image presentation semaphore");
             finished.push_back(semaphore);
         }
+        writableMainImage=(info.imageUsage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)!=0;
         createdDrawable=drawable;
         needsResize=false;
         return true;
@@ -271,6 +292,35 @@ SurfaceHost::SurfaceHost(std::span<const char* const> instanceExtensions, Create
     }
 #endif
     Check(vkCreateDevice(s.physical, &deviceInfo, nullptr, &s.device), "create logical device"); vkGetDeviceQueue(s.device, s.family, 0, &s.queue);
+    // [PAL4_OHOS 启用] 加载上次持久化的 VkPipelineCache，避免 SPIR-V 每次启动重编。
+    // 其他平台未设置 pipelineCachePath，故不创建缓存，行为与上游一致。
+    if (!policy.pipelineCachePath.empty()) {
+        std::vector<std::uint8_t> initialData;
+        std::ifstream in(policy.pipelineCachePath, std::ios::binary);
+        if (in) {
+            std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (bytes.size() >= sizeof(VkPipelineCacheHeaderVersionOne)) {
+                VkPipelineCacheHeaderVersionOne header{};
+                std::memcpy(&header, bytes.data(), sizeof(header));
+                if (header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                    header.vendorID == selected.vendorID && header.deviceID == selected.deviceID &&
+                    std::memcmp(header.pipelineCacheUUID, selected.pipelineCacheUUID, VK_UUID_SIZE) == 0)
+                    initialData = std::move(bytes);
+            }
+        }
+        VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        cacheInfo.initialDataSize = initialData.size();
+        cacheInfo.pInitialData = initialData.data();
+        VkResult cacheResult = vkCreatePipelineCache(s.device, &cacheInfo, nullptr, &s.pipelineCache);
+        if (cacheResult != VK_SUCCESS && !initialData.empty()) {
+            // 缓存文件损坏或已被驱动拒绝时，以空缓存重试并覆盖旧文件。
+            cacheInfo.initialDataSize = 0;
+            cacheInfo.pInitialData = nullptr;
+            Check(vkCreatePipelineCache(s.device, &cacheInfo, nullptr, &s.pipelineCache), "create pipeline cache");
+        } else {
+            Check(cacheResult, "create pipeline cache");
+        }
+    }
     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; poolInfo.queueFamilyIndex=s.family;
     Check(vkCreateCommandPool(s.device, &poolInfo, nullptr, &s.pool), "create command pool");
     VkCommandBufferAllocateInfo allocation{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; allocation.commandPool=s.pool; allocation.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; allocation.commandBufferCount=1;
@@ -425,6 +475,8 @@ void SurfaceHost::BindSwapchainRetirement(std::function<void()> callback) {
     impl_->retireSwapchainAttachments=std::move(callback);
 }
 void SurfaceHost::UnbindSwapchainRetirement() noexcept { impl_->retireSwapchainAttachments={}; }
+VkPipelineCache SurfaceHost::pipelineCache() const noexcept { return impl_->pipelineCache; }
+void SurfaceHost::FlushPipelineCache() { impl_->SavePipelineCache(); }
 VkDevice SurfaceHost::device() const noexcept { return impl_->device; }
 VkPhysicalDevice SurfaceHost::physicalDevice() const noexcept { return impl_->physical; }
 VkQueue SurfaceHost::queue() const noexcept { return impl_->queue; }
@@ -433,8 +485,6 @@ VkCommandBuffer SurfaceHost::commandBuffer() const noexcept { return impl_->fram
 VkImage SurfaceHost::currentImage() const noexcept { return impl_->frame && !impl_->offscreen ? impl_->images[impl_->imageIndex] : VK_NULL_HANDLE; }
 VkImageView SurfaceHost::currentImageView() const noexcept { return impl_->frame && !impl_->offscreen ? impl_->views[impl_->imageIndex] : VK_NULL_HANDLE; }
 VkFormat SurfaceHost::format() const noexcept { return impl_->format; }
-#ifdef PAL4_ANDROID_DUAL_SCREEN
-bool SurfaceHost::CanRestoreScene() const noexcept { return impl_->canRestore; }
-#endif
+bool SurfaceHost::canWriteMainImage() const noexcept { return impl_->writableMainImage; }
 VkExtent2D SurfaceHost::extent() const noexcept { return impl_->extent; }
 }

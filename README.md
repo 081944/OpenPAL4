@@ -1,6 +1,9 @@
 # OpenPAL4 · 仙剑奇侠传四程序重建
 
+[CNB 主仓库](https://cnb.cool/OpenPAL4/OpenPAL4) · [下载发行版](https://cnb.cool/OpenPAL4/OpenPAL4/-/releases) · [GitHub 备用下载](https://github.com/betesla/OpenPAL4/releases) · [更新发布说明](docs/release/CNB_RELEASE.md)
+
 [![Android VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-android.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-android.yml?query=branch%3Amain)
+[![HarmonyOS VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-harmonyos.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-harmonyos.yml?query=branch%3Amain)
 [![Windows VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-windows.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-windows.yml?query=branch%3Amain)
 [![Linux VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-linux.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-linux.yml?query=branch%3Amain)
 [![Switch VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-switch.yml/badge.svg?branch=main)](https://github.com/betesla/OpenPAL4/actions/workflows/vk-switch.yml?query=branch%3Amain)
@@ -9,11 +12,21 @@
 
 **简体中文** · [English](docs/README.en.md)
 
-OpenPAL4 使用 C++20 重建《仙剑奇侠传四》的程序行为。项目涵盖场景加载、角色移动、剧情脚本、战斗、存读档和游戏界面。跨平台开发以 **Vulkan 为图形后端**，Windows、Switch、Android、桌面 Linux、iOS 和 macOS 共用游戏逻辑、SDL 游戏循环和 RmlUi 界面。
+OpenPAL4 使用 C++20 重建《仙剑奇侠传四》的程序行为。项目涵盖场景加载、角色移动、剧情脚本、战斗、存读档和游戏界面。跨平台开发以 **Vulkan 为图形后端**，Windows、Switch、Android、HarmonyOS、桌面 Linux、iOS 和 macOS 共用游戏逻辑、SDL 游戏循环和 RmlUi 界面。
 
 [项目架构](docs/ARCHITECTURE.md) · [Vulkan 架构图](docs/architecture/vulkan-system.svg) · [开发构建参考](docs/BUILDING.md) · [发布记录](docs/release/STATUS.md)
 
 [跨平台启动器](launcher/README.md) · 支持 QQ 群：722274897
+
+## 游戏数据与存档
+
+本仓库不提供原版游戏资源。使用 [Windows 制作器](tools/portable/PAL4_DATA_PACKAGE.md)
+时，请从自己的原版安装制作数据包。新格式将音乐、对白和音效存为
+`Music.cpk`、`PALSound.cpk`，需配合支持双归档的客户端。旧版散文件仍可读取。
+仅迁移存档可单独制作 `.pal4save`，不必重新打包游戏。
+
+源码中的[局域网共享](launcher/LAN.md)支持在可信局域网中传输数据和同步存档，
+无需公共服务器。使用前请确认两端版本都支持相应功能。源码功能不代表当前发行包已包含。
 
 ## 平台路线
 
@@ -22,6 +35,7 @@ OpenPAL4 使用 C++20 重建《仙剑奇侠传四》的程序行为。项目涵�
 | Windows | 已有 Vulkan 构建入口。另有原生 RenderWare（RW）版，用于与原版对照并定位逻辑或渲染差异。 |
 | Switch | [VK 安装与在线更新](game/ports/switch/README.md) |
 | Android | 已有 Vulkan 构建入口。 |
+| [HarmonyOS](game/ports/harmonyos/README.md) | ARM64 原生 VK，GitHub Actions 构建未签名 HAP，安装前需签名。 |
 | [iOS](game/ports/ios/README.md) | 15+、arm64 真机，自动构建未签名 IPA，安装前需签名。 |
 | [macOS](game/ports/macos/README.md) | 12+，Apple Silicon 和 Intel 分别自动打包。[Apple 构建说明](docs/BUILDING.md#apple-build-artifacts) |
 | Linux | [桌面 Linux](game/ports/linux/README.md) 已有 Vulkan 构建入口，[R36S（ArkOS）实验版](game/ports/linux/r36s/README.md)。 |

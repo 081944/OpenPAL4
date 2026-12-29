@@ -14,25 +14,9 @@ import java.security.MessageDigest
 
 /** The resource identity is pinned by the app, never by a release API response. */
 internal object HdUiDownload {
-    private const val REPO = "betesla/OpenPAL4"
     private const val LIMIT = 512L * 1024 * 1024
     private val safePart = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
     private val range = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)")
-
-    internal fun trusted(url: URL, tag: String, name: String): Boolean {
-        if (url.protocol != "https" || url.userInfo != null || url.ref != null ||
-            (url.port != -1 && url.port != 443)) return false
-        val path = url.path
-        return when (url.host.lowercase()) {
-            "gitee.com" -> (url.query == null && path == "/$REPO/releases/download/$tag/$name") ||
-                (url.query == null && Regex("/$REPO/attach_files/[0-9]+/download/" + Regex.escape(name)).matches(path))
-            "foruda.gitee.com" -> Regex("/attach_file/[0-9]+/" + Regex.escape(name),
-                RegexOption.IGNORE_CASE).matches(path)
-            "github.com" -> url.query == null && path == "/$REPO/releases/download/$tag/$name"
-            "release-assets.githubusercontent.com" -> path.startsWith("/") && !path.contains("..")
-            else -> false
-        }
-    }
 
     private fun ordinary(file: File) = !Files.isSymbolicLink(file.toPath()) && file.isFile
 
@@ -77,14 +61,16 @@ internal object HdUiDownload {
         if (part.length() > size) {
             if (!part.delete()) throw IOException("无法清理高清资源下载缓存")
         }
-        val hosts = listOf("https://gitee.com/$REPO/releases/download/$tag/$filename",
-            "https://github.com/$REPO/releases/download/$tag/$filename")
+        val hosts = UpdateSources.assets(tag, filename)
         var last: IOException? = null
         progress.downloading("正在下载高清界面资源", "正在校验高清界面资源…", size) { stats ->
             var counted = part.takeIf(::ordinary)?.length() ?: 0L
             stats.advance(counted, false)
-            for (host in hosts) {
-                repeat(2) {
+            for ((index, host) in hosts.withIndex()) {
+                // Switch mirrors immediately. If a resumed prefix is invalid
+                // or Range was rejected, allow a clean retry on the last host.
+                val attempts = if (index == hosts.lastIndex && counted > 0) 2 else 1
+                repeat(attempts) {
                     currentCoroutineContext().ensureActive()
                     try {
                         if (part.length() == size && !valid(part, size, sha256)) {
@@ -92,7 +78,7 @@ internal object HdUiDownload {
                             stats.advance(-counted, false); counted = 0
                         }
                         if (part.length() < size) {
-                            val resumed = transfer(URL(host), tag, filename, part, size, counted, stats, open) {
+                            val resumed = transfer(URL(host), part, size, counted, stats, open) {
                                 counted = it
                             }
                             counted = resumed
@@ -102,9 +88,11 @@ internal object HdUiDownload {
                             stats.advance(-counted, false); counted = 0
                             throw IOException("高清资源 SHA-256 校验失败")
                         }
+                        currentCoroutineContext().ensureActive()
                         if (!part.renameTo(complete)) throw IOException("无法保存已校验的高清资源包")
                         return@downloading
                     } catch (e: IOException) {
+                        currentCoroutineContext().ensureActive()
                         last = e
                         val actual = part.takeIf(::ordinary)?.length() ?: 0L
                         if (actual != counted) stats.advance(actual - counted, false)
@@ -117,13 +105,13 @@ internal object HdUiDownload {
         return complete
     }
 
-    private suspend fun transfer(start: URL, tag: String, name: String, part: File, size: Long, offset: Long,
+    private suspend fun transfer(start: URL, part: File, size: Long, offset: Long,
                                  stats: SteamDownloadStats, open: (URL) -> HttpURLConnection,
                                  counted: (Long) -> Unit): Long {
         var url = start
-        repeat(4) { redirect ->
+        repeat(2) { redirect ->
             currentCoroutineContext().ensureActive()
-            if (!trusted(url, tag, name)) throw IOException("高清资源下载地址不受信任")
+            if (url.protocol != "https") throw IOException("高清资源下载地址不受信任")
             val c = open(url)
             try {
                 c.instanceFollowRedirects = false
@@ -133,8 +121,10 @@ internal object HdUiDownload {
                 if (offset > 0) c.setRequestProperty("Range", "bytes=$offset-")
                 val status = c.responseCode
                 if (status in listOf(301, 302, 303, 307, 308)) {
-                    if (redirect == 3) throw IOException("高清资源重定向次数过多")
-                    url = URL(url, c.getHeaderField("Location") ?: throw IOException("高清资源重定向无目标"))
+                    if (redirect != 0) throw IOException("高清资源重定向次数过多")
+                    val next = URL(url, c.getHeaderField("Location") ?: throw IOException("高清资源重定向无目标"))
+                    if (!AndroidUpdateClient.trustedRedirect(url, next)) throw IOException("高清资源下载地址不受信任")
+                    url = next
                     return@repeat
                 }
                 val append = when (status) {

@@ -1,7 +1,10 @@
 #include "core/combat/combat_skill_execution.h"
+#include "core/combat/combat_action_animation.h"
+#include "core/combat/combat_global_strings.h"
 #include "core/combat/combat_stage_entry.h"
 #include <tinyxml.h>
 #include "core/combat/combat_property_chain.h"
+#include "core/combat/combat_monster_state_events.h"
 #include "core/combat/combat_actor_effect_owner.h"
 #include "core/effects/effect_playback.h"
 #include "core/combat/combat_model_binding.h"
@@ -45,6 +48,12 @@ CombatSkillExecution* execution_ptr{};
 void Check(bool value,const char* message) {
     if(!value)throw std::runtime_error(message);
 }
+struct ModelLifecycle final:ICombatModelLifecycle {
+    bool CombatInactive() const override{return false;}
+    void InitializeFrame(Actor&,ActorPlayback&) override{}
+    void DisableCamera(Actor&,ActorPlayback&) override{}
+    void Deactivate(Actor&,ActorPlayback&,std::uint32_t) override{}
+};
 
 struct StatEvents final : ICombatLiveStatEvents {
     void MirrorCurrentStat4(std::int32_t) override {}
@@ -119,6 +128,14 @@ int main(int argc,char** argv) {
         for (unsigned i = 3; i <= 9; ++i)
             recovery_outcome.fields["SKILL_PARAM_" + std::to_string(i)] = 0.0f;
         combat.skills.emplace(18004, std::move(recovery_outcome));
+        // Use a guaranteed 9000 application to exercise original timed records
+        // without involving a casting task or the unrelated spell animation.
+        for(const auto id:{7045,7312,7313,7318,7319,7300,7302,7303}){
+            auto apply=combat.skills.at(17001);
+            apply.fields["ID"]=static_cast<std::uint32_t>(id+20000);
+            apply.fields["SKILL_PARAM_2"]=static_cast<float>(id);
+            Check(combat.skills.emplace(id+20000,std::move(apply)).second,"status fixture collision");
+        }
         for(const auto id : {18001u,18002u,18003u}) {
             auto batch=combat.skills.at(17057);
             batch.fields["ID"]=id;
@@ -197,6 +214,8 @@ int main(int argc,char** argv) {
             }
             host.DispatchCombat(3,root);
             ChapterCombatRequestConfig config(host);
+            ModelLifecycle lifecycle;
+            CombatModelPool pool(std::make_shared<ArenaSource>(game_data),lifecycle);
             StatEvents stats;
             CombatActorRegistry actors;
             CombatRoster roster(combat,actors);
@@ -214,7 +233,37 @@ int main(int argc,char** argv) {
             });
             for(int stunt : {5842,5840}) {
                 const auto skill=std::get<std::uint32_t>(*combat.stunt.at(stunt).Find("ATTACHED_SKILL"));
-                execution.TriggerSkillForTarget(frog,skill,frog);
+                if(count!=2 || stunt!=5842){
+                    execution.TriggerSkillForTarget(frog,skill,frog);
+                    continue;
+                }
+                // Use the real 501 clip at the roster boundary. Calling 17022
+                // directly would miss a child retired before its ATK message.
+                Check(std::get<std::string>(*combat.stunt.at(stunt).Find("ANIMATION")).empty(),
+                      "5842 must exercise the missing-animation fallback");
+                auto& caster=actors.Monster(frog);
+                caster.BindModel(actors,frog,pool);
+                caster.ModelBinding().Refresh();
+                auto& playback=caster.Playback();
+                const auto request=CombatGlobalStrings::kPhysicalAttackAnimation;
+                unsigned attacks{};
+                playback.BindMessageCallback([&](std::span<const std::byte> event){
+                    Check(event.size()>=192,"truncated frog animation event");
+                    const std::string_view prefix(reinterpret_cast<const char*>(event.data()+128),3);
+                    if(CombatActionAnimationName(prefix,"atk")=="atk"){
+                        ++attacks;
+                        execution.TriggerSkillForTarget(frog,skill,frog);
+                    }
+                });
+                caster.ModelBinding().PlayAction(request,0,[&]{(void)skill_system.SkillSystemAddress();});
+                Check(playback.Action()=="Z03" && CombatActionAnimationName(playback.Action(),"X01")!="X01",
+                      "frog fallback or interrupted-action identity");
+                for(int frame=0;frame<600 && CombatActionAnimationName(playback.Action(),request)==request &&
+                    !playback.Completed();++frame)playback.Advance(1.f/60.f);
+                playback.UnbindMessageCallback();
+                const bool completed=playback.Completed();
+                caster.ModelBinding().Detach();
+                Check(completed && attacks==1,"frog fallback must reach exactly one ATK");
             }
             Check(router.Unsubscribe(observer),"frog summon observer retirement");
             execution.UnbindOutcomeTargets(stage);
@@ -254,6 +303,41 @@ int main(int argc,char** argv) {
                 actors.Unregister(actor);
             }
             const auto saved=random;
+            {
+                // Slot 268 must install a timed skill, not just run the 9100 setter.
+                StatEvents events;
+                CombatMonsterModel victim(combat,2501,0u);
+                (void)victim.BindStats(events);
+                CombatActorRegistry actors;
+                const auto actor=actors.Register(victim);
+                {
+                    ObjectMemory memory;
+                    CombatActorEffectOwner effects(actors,playback,router,memory);
+                    (void)effects.Setup(actor,memory.Allocate(4096));
+                    CombatSkillExecution execution(skill_system,actors,router,random);
+                    execution.BindActorEffects(effects);
+                    try {
+                        (void)execution.RebuildMonsterStats(actor);
+                        execution.ApplySelfStatus(actor,17020u);
+                        auto& marked=execution.Property(actor);
+                        Check(HasSkill(victim.Skills(),17020,actor) && marked.Query244()==6u &&
+                              marked.QueryAiType()==99u &&
+                              execution.StatusIconIds(actor,false)==std::vector<std::int32_t>{5},
+                              "field incense did not install the original confusion status");
+                        execution.AdvanceTimedSkills(actor,2u);
+                        Check(marked.Query244()==6u,"field incense expired early");
+                        execution.AdvanceTimedSkills(actor,1u);
+                        Check(!marked.Query244() && !HasSkill(victim.Skills(),17020,actor),
+                              "field incense did not expire after three turns");
+                    } catch(const std::exception& e){
+                        std::cerr<<"field incense: "<<e.what()<<std::endl;
+                        execution.CleanupActorSkills(actor);execution.UnbindActorEffects(effects);
+                        throw;
+                    }
+                    execution.CleanupActorSkills(actor);execution.UnbindActorEffects(effects);
+                }
+                actors.Unregister(actor);
+            }
             for (const int status : {7315,7313}) {
                 StatEvents events;
                 CombatPlayerModel target(player,{},player.role.Text("RA_MODEL"),events);
@@ -355,12 +439,7 @@ int main(int argc,char** argv) {
             }
             {
                 // 5522 -> 7421 -> 7445 owns a separate, persistent actor effect.
-                struct Lifecycle final:ICombatModelLifecycle {
-                    bool CombatInactive() const override{return false;}
-                    void InitializeFrame(Actor&,ActorPlayback&) override{}
-                    void DisableCamera(Actor&,ActorPlayback&) override{}
-                    void Deactivate(Actor&,ActorPlayback&,std::uint32_t) override{}
-                } lifecycle;
+                ModelLifecycle lifecycle;
                 struct Random final:ParticleRandom {
                     unsigned Time() override{return 1;}
                     void Seed(unsigned) override{}
@@ -381,18 +460,57 @@ int main(int argc,char** argv) {
                                     live_textures,rng,particles,objects,&sound);
                 RenderCamera camera;camera.eye={0.f,40.f,-400.f};
                 live.SetSceneCamera(camera);
-                CombatModelPool pool(std::make_shared<ArenaSource>(game_data),lifecycle);
+                struct TestScene final:ICombatModelScene {
+                    ICombatSceneModel* active{};
+                    void Activate(ICombatSceneModel& model)override{active=&model;}
+                    void Deactivate(ICombatSceneModel& model)override{RequireMutation(model);active=nullptr;}
+                    bool Contains(const ICombatSceneModel& model)const noexcept override{return active==&model;}
+                    void RequireMutation(const ICombatSceneModel& model)const override{Check(Contains(model),"foreign scene model");}
+                } scene;
+                unsigned alpha_updates{};
+                CombatModelPool pool(std::make_shared<ArenaSource>(game_data),lifecycle,[&](const Actor& actor){
+                    return CombatActorRenderConsumers{
+                        [&actor,clip=static_cast<const AnimationClip*>(nullptr),time=0.f](const ActorPoseEvent& e) mutable {
+                            ActorPoseResult pose;
+                            if(e.operation==ActorPoseOperation::select)clip=e.clip;
+                            if(e.operation==ActorPoseOperation::set_time)time=e.value;
+                            if(e.operation==ActorPoseOperation::add_time)time+=e.value;
+                            if(e.operation==ActorPoseOperation::update_matrices)
+                                SampleActorClipFrames(actor,clip,time,AnimationTimeMode::clamp,pose.frames);
+                            pose.time=time;
+                            return pose;
+                        },
+                        [](const ActorRootEvent&){Matrix root{};root[0]=root[5]=root[10]=root[15]=1.f;return root;},
+                        [](std::uint32_t){},[&]{++alpha_updates;}};
+                });
                 CombatActorRegistry actors;StatEvents stats;
                 CombatMonsterModel caster(combat,2501,0u);
                 (void)caster.BindStats(stats);
                 const auto source=actors.Register(caster);
                 caster.BindModel(actors,source,pool);caster.ModelBinding().Refresh();
+                caster.ModelBinding().EnterScene(scene);
                 {
                     ObjectMemory memory;
                     CombatActorEffectOwner effects(actors,live,router,memory);
                     (void)effects.Setup(source,memory.Allocate(4096));
                     CombatSkillExecution execution(skill_system,actors,router,random);
                     execution.BindActorEffects(effects);
+                    try {
+                        // Original item 3062 -> 7264 -> 7318 + 17066 (including its live effect).
+                        execution.ProcessSkill(7264,source,source,source);
+                        Check(alpha_updates && HasSkill(caster.Skills(),7318,source) && execution.Property(source).Query252()==1u,
+                              "original mirror item did not apply EAST_C1");
+                        execution.AdvanceTimedSkills(source,3u);
+                        Check(!HasSkill(caster.Skills(),7318,source) && !execution.Property(source).Query252(),
+                              "mirror state survived its three turns");
+                        // Do not advance the item cast's independent visual track
+                        // during the following 7445 attachment lifetime test.
+                        live.Clear();
+                    } catch(const std::exception& e){
+                        std::cerr<<"mirror item: "<<e.what()<<std::endl;
+                        execution.CleanupActorSkills(source);execution.UnbindActorEffects(effects);
+                        live.Clear();throw;
+                    }
                     EffectPlayback::Handle aura{};
                     const auto observer=router.Subscribe(router.Key("ae_attach_effect"),2u,[&](auto token){
                         const auto event=effects.AttachPayload(token);
@@ -745,6 +863,125 @@ int main(int argc,char** argv) {
             registry.Unregister(actor);
         }
         {
+            const auto saved=random;
+            CombatActorRegistry status_actors;
+            struct StatusServices final:ICombatSystemState,ICombatMonsterStateServices {
+                std::uint32_t TargetId()const override{return 0u;}
+                void SetState(std::uint32_t)override{throw std::logic_error("unexpected battle transition");}
+                ICombatSystemState& CanonicalState()override{return *this;}
+                void MirrorLevel(CombatMonsterModel&,std::int32_t)override{}
+                void BecomeAlive(CombatMonsterModel&,std::uint32_t)override{}
+            } services;
+            CombatMonsterStateEvents changes(status_actors,router,services,services);
+            CombatMonsterModel victim(combat,2501,0u),attacker(combat,2501,1u);
+            const auto actor=status_actors.Register(victim);
+            const auto opponent=status_actors.Register(attacker);
+            (void)changes.BindMonster(actor,victim);
+            (void)changes.BindMonster(opponent,attacker);
+            struct RetireStatusActors {
+                CombatMonsterStateEvents& changes;
+                CombatActorRegistry& actors;
+                std::uint32_t actor,opponent;
+                ~RetireStatusActors(){
+                    for(const auto id:{opponent,actor}){
+                        changes.RetireMonster(id);
+                        actors.Unregister(id);
+                    }
+                }
+            } retire{changes,status_actors,actor,opponent};
+            {
+                CombatSkillExecution execution(skill_system,status_actors,router,random,&changes);
+                (void)execution.RebuildMonsterStats(opponent);
+                (void)execution.RebuildMonsterStats(actor);
+                (void)execution.Property(opponent).SetCurrentStat(7u,attacker.Stat(0u));
+                (void)execution.Property(actor).SetCurrentStat(7u,victim.Stat(0u));
+                const auto source_hp=attacker.CurrentStat(7u);
+                try {
+                    const auto icons=[&](bool permanent){
+                        auto ids=execution.StatusIconIds(actor,permanent);
+                        std::erase_if(ids,[](auto id){return id<=0;});
+                        return ids;
+                    };
+                    for(int id=17001;id<=17005;++id){
+                        execution.ProcessSkill(id,actor,actor,actor);
+                        Check(icons(true)==std::vector<std::int32_t>{id-17001+7},
+                              "five poisons should replace the previous permanent group 39 state");
+                    }
+                    for(const auto id:{7045,7312,7313,7318})
+                        execution.ProcessSkill(id+20000,actor,actor,actor);
+                    auto& chain=execution.Property(actor);
+                    const auto hp=victim.CurrentStat(7u);
+                    const std::array hit{chain.ActorImage(),opponent};
+                    Check(chain.Query252()==1u,"mirror status missing");
+                    Check(source_hp>4 && hp>4,"mirror fixture has insufficient HP");
+                    (void)chain.Forward36(actor,hit);
+                    (void)chain.SetCurrentStat(7u,hp);
+                    (void)chain.AddAttackHealth(opponent,-2);
+                    Check(victim.CurrentStat(7u)==hp && attacker.CurrentStat(7u)==source_hp-2,
+                          "mirror failed to redirect physical HP loss");
+                    (void)chain.Forward44(actor,hit);
+                    (void)chain.SetCurrentStat(7u,hp-1);
+                    (void)chain.Forward40(actor,hit);
+                    (void)chain.SetCurrentStat(7u,hp-2);
+                    Check(victim.CurrentStat(7u)==hp-2 && attacker.CurrentStat(7u)==source_hp-3,
+                          "mirror must reflect stunts but not magic or subsequent writes");
+                    for(const auto id:{7319,7300,7303,7302})
+                        execution.ProcessSkill(id+20000,actor,actor,actor);
+                    Check(chain.Query252()==2u && icons(true)==std::vector<std::int32_t>{11} &&
+                          icons(false)==std::vector<std::int32_t>({7,2,13,20,19}),
+                          "status refresh merged lifetimes or retained mutex peers");
+                    execution.AdvanceTimedSkills(actor,1u);
+                    execution.ProcessSkill(27302,actor,actor,actor);
+                    execution.AdvanceTimedSkills(actor,0u);
+                    const auto& active=victim.Skills().Timed();
+                    Check(active.size()==5u && active.back().id==7302 && active.back().elapsed==0u &&
+                          active.front().elapsed==1u,"refresh should reset only its own duration");
+                }
+                catch(const std::exception& e){
+                    std::cerr<<"status refresh: "<<e.what()<<std::endl;
+                    execution.CleanupActorSkills(actor);
+                    throw;
+                }
+                execution.CleanupActorSkills(actor);
+            }
+            random=saved;
+        }
+        {
+            // M10A: the wine boss's 7808 enters 17106, whose 17079 preview
+            // branches to a second probability check on non-immune targets.
+            const auto saved=random;
+            StatEvents events;
+            CombatMonsterModel wine(combat,2585,1u),victim(combat,2530,0u);
+            (void)wine.BindStats(events);
+            (void)victim.BindStats(events);
+            const auto source=registry.Register(wine),target=registry.Register(victim);
+            {
+                CombatSkillExecution execution(skill_system,registry,router,random);
+                (void)execution.RebuildMonsterStats(source);
+                (void)execution.RebuildMonsterStats(target);
+                const auto health=victim.CurrentStat(7u);
+                const auto draws=execution.RandomDraws();
+                execution.ProcessSkill(17106,source,source,target);
+                Check(execution.RandomDraws()>=draws+3u && victim.CurrentStat(7u)==health &&
+                      HasSkill(victim.Skills(),17079,source) && !HasSkill(victim.Skills(),17006,source),
+                      "M10A preview skipped nested checks or applied poison to the live target");
+                execution.CleanupActorSkills(target);
+                const auto fire=std::find_if(basic_schema.begin(),basic_schema.end(),
+                    [](const auto& field){return field.name=="EASA_FIRE_IMMUNITY";});
+                Check(fire!=basic_schema.end(),"M10A event 59 missing");
+                victim.SetCurrentPropertyWord((fire->slot_offset-0x658u)/4u,
+                    fire->type==2u?std::bit_cast<std::uint32_t>(1.0f):1u);
+                const auto immune_draws=execution.RandomDraws();
+                execution.ProcessSkill(17106,source,source,target);
+                Check(execution.RandomDraws()==immune_draws+1u && victim.CurrentStat(7u)==health,
+                      "M10A preview ignored the current immunity or ran the nested poison branch");
+                execution.CleanupActorSkills(target);
+            }
+            registry.Unregister(target);
+            registry.Unregister(source);
+            random=saved;
+        }
+        {
             // Original M13A 7752 uses counter == 3 and one MT draw to select
             // the real 2601 record. A failed gate must not consume a draw.
             const auto saved=random;
@@ -875,6 +1112,22 @@ int main(int argc,char** argv) {
                       "9001 extended callback did not consume one roll and preserve the matching zero outcome");
                 Check(HasSkill(combat_player.Skills(),17006,monster_id),
                       "9000 ApplyOutcome did not retain the selected Player skill context");
+                // The same frog can poison the player on successive turns.
+                // Check the actual collection, not just deduplication in the HUD.
+                const auto poison_icon=std::bit_cast<std::int32_t>(
+                    skill_system.ReadSkillWord(skill_system.FindSkill(17006)+64u));
+                const auto leases_before=registry.BorrowCount(monster_id);
+                for(int repeat=0;repeat<2;++repeat){
+                    execution.ProcessSkill(17001,monster_id,monster_id,player_id);
+                    const auto icons=execution.StatusIconIds(player_id,true);
+                    Check(poison_icon>0 && std::count(icons.begin(),icons.end(),poison_icon)==1 &&
+                          HasSkill(combat_player.Skills(),17006,monster_id),
+                          "M01 repeated water poison installed more than one active state");
+                    execution.AdvanceTimedSkills(player_id,0u);
+                    Check(registry.BorrowCount(monster_id)==leases_before &&
+                          combat_player.CurrentPropertyWord(63u)==0u,
+                          "water poison refresh leaked a caster lease or lost its active effect");
+                }
                 execution.CleanupActorSkills(player_id);
                 Check(combat_player.Skills().Empty(),"Player model skill cleanup retained the selected action context");
 
@@ -937,8 +1190,10 @@ int main(int argc,char** argv) {
         };
         const std::vector<std::int32_t> expected_callbacks{
             function_id(17057),function_id(17011),function_id(17001),
-            function_id(17006),function_id(18000),9101,9101};
-        Check(batch_callback_start==5u && callback_ids==expected_callbacks,
+            function_id(17006),function_id(18000),
+            function_id(17001),function_id(17006),
+            function_id(17001),function_id(17006),9101,9101};
+        Check(batch_callback_start==9u && callback_ids==expected_callbacks,
               "original SkillSystem FUNCTION callback payloads were not delivered in chain order");
         Check(registry.BorrowCount(monster_id)==0u && registry.BorrowCount(player_id)==0u,
               "SkillSystem provider retained actors after destruction");

@@ -36,6 +36,8 @@ public:
 
     void ProcessSkill(std::int32_t skill_id,
         std::uint32_t context, std::uint32_t actor, std::uint32_t target);
+    // Actor slot 268: immunity preview, then timed/permanent installation.
+    void ApplySelfStatus(std::uint32_t actor,std::uint32_t skill_id);
     // Original 5897F0: skill pre/post actor hooks and target health refresh.
     void TriggerSkillForTarget(std::uint32_t actor,std::uint32_t skill_id,std::uint32_t target);
     // Original 589780: traverse this actor's actual permanent then timed

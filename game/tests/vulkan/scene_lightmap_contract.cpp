@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <sstream>
+#include <utility>
 using namespace pal4::vulkan;
 using namespace pal4::portable;
 namespace {void Check(bool ok,const std::string& msg){if(!ok)throw std::runtime_error(msg);}}
@@ -445,12 +446,16 @@ int main(int argc,char** argv)try{
                       "Q03X _water sequence starting at w0002 was not bound");
                 clump->Build(sequence->mesh);
                 auto& material=dynamic_cast<SequenceMaterial&>(*clump);
+                material.PrepareFrames();
                 material.SelectFrame(0);
                 const auto current=coverage(SceneCulling::none);
                 Check(current>1000,"Q03X canal is dry");
                 const auto first=pixels;
                 material.SelectFrame(1);
                 Check(coverage(SceneCulling::none)==current && pixels!=first,"Q03X canal animation");
+                const auto second=pixels;
+                material.PrepareFrames();
+                Check(coverage(SceneCulling::none)==current && pixels==second,"water preparation changed the current frame");
                 material.SelectFrame(0);
                 Check(coverage(SceneCulling::none)==current && pixels==first,"Q03X water frame restoration");
                 std::cout<<"Q03/Q03X canal pixels "<<old<<" -> "<<current<<"; two distinct frames\n";
@@ -486,6 +491,7 @@ int main(int argc,char** argv)try{
             if(std::string_view(view.world)=="Q06"){
                 camera.eye={11330,-1529,-11566};
                 auto& material=dynamic_cast<SequenceMaterial&>(*clump);
+                material.PrepareFrames();
                 material.SelectFrame(0);
                 Check(coverage(SceneCulling::none)>1000,"dry canal");
                 const auto first=pixels;
@@ -724,6 +730,39 @@ int main(int argc,char** argv)try{
     objectScene.textures[0].rgba={255,0,0,128};
     verifyOccluder(true,true,.15f,{128,64,63},true); // fur in front of BSP
     verifyOccluder(true,true,.35f,{64,128,63},true); // BSP in front of fur
+    // Sorting, not insertion order, creates two reusable BSP runs. An
+    // unrelated red draw between them must drain and invalidate all state.
+    const auto deferredRuns=[&](bool observe){
+        raster.SetProfiling(true);
+        Check(device->setRenderTarget(target.get(),error),error);
+        Check(device->beginFrame({0,0,0,255},error),error);
+        SceneRenderQueue queue;
+        SceneRenderOptions options;
+        options.alpha_queue=&queue;
+        std::vector<float> order;
+        if(observe)options.submission_observer=[&](const SceneSubmission& event){
+            if(event.stage==SceneSubmissionStage::drawn)order.push_back(event.squared_distance);
+        };
+        for(float distance:{1.f,5.f,2.f,4.f}){
+            DrawAppearance leaf{true,{1,1,1,1}};
+            leaf.sort_distance=distance;
+            leafRenderer->Render(std::span<const DrawAppearance>(&leaf,1),options);
+        }
+        queue.Enqueue(3.f,[&]{order.push_back(3.f);objectRenderer->Render();});
+        queue.Flush();
+        Check(order==(observe?std::vector<float>{5,4,3,2,1}:std::vector<float>{3}),
+              "deferred BSP observer or unrelated callback order changed");
+        const auto metrics=raster.Metrics();
+        Check(metrics.drawCalls==5,"deferred BSP run skipped or duplicated a draw");
+        Check(device->endFrame(error),error);Check(device->present(error),error);
+        Check(device->setRenderTarget(nullptr,error),error);
+        raster.SetProfiling(false);
+        return std::pair{target->CapturePixels().rgba,metrics.stateBindingsAvoided};
+    };
+    const auto serial=deferredRuns(true);
+    const auto grouped=deferredRuns(false);
+    Check(serial.first==grouped.first && grouped.second>=serial.second+6,
+          "deferred BSP runs must preserve pixels and reuse bindings across adjacent draws");
     // Cutout atlas: a filtered fringe contributes exactly once, but does not
     // punch a hole in a later draw. Solid coverage still blocks that draw.
     objectScene.textures[0].rgba={255,0,0,255};
@@ -780,6 +819,28 @@ int main(int argc,char** argv)try{
     Check(reference.rgba[center]>=24 && reference.rgba[center]<=28 && reference.rgba[center+1]>=40 && reference.rgba[center+1]<=44 &&
           reference.rgba[center+2]>=57 && reference.rgba[center+2]<=61 && reference.rgba[center+3]==255,
           "M01 ltMap brightness/saturation/material color differs");
+    // The same lightmapped surface may enter and leave linear fog inside
+    // one frame. Its view-space depth is .2. Changing fog parameters must
+    // not require a different pipeline or turn off the second sampler.
+    const auto mappedFog=[&](float end,bool clear){
+        Check(device->setRenderTarget(target.get(),error),error);Check(device->beginFrame({0,0,0,255},error),error);
+        RenderFogRuntimeState fog;fog.enabled=true;fog.mode=RenderFogMode::linear;fog.color={32,64,128,255};
+        fog.parameters={0,std::bit_cast<std::uint32_t>(end),0,0};
+        Check(device->setSceneFogState(fog,error),error);
+        renderer->Render(std::span<const DrawAppearance>(&m01,1));
+        fog.enabled=false;Check(device->setSceneFogState(fog,error),error);
+        if(clear)renderer->Render(std::span<const DrawAppearance>(&m01,1));
+        Check(device->endFrame(error),error);Check(device->present(error),error);
+        Check(device->setRenderTarget(nullptr,error),error);
+        const auto image=target->CapturePixels();
+        const float factor=clear?1.f:1.f-.2f/end;
+        for(unsigned i=0;i<3;++i){
+            const auto expected=reference.rgba[center+i]*factor+fog.color[i]*(1.f-factor);
+            Check(std::abs(image.rgba[center+i]-expected)<1.5f,"linear fog lost lightmap, range or draw-time enable");
+        }
+        Check(image.rgba[center+3]==255,"linear fog changed opaque alpha");
+    };
+    mappedFog(.4f,false);mappedFog(.8f,false);mappedFog(.4f,true);
     m01.uv[1][4]=.75f;
     Check(device->setRenderTarget(target.get(),error),error);Check(device->beginFrame({0,0,0,255},error),error);
     renderer->Render(std::span<const DrawAppearance>(&m01,1));Check(device->endFrame(error),error);Check(device->present(error),error);Check(device->setRenderTarget(nullptr,error),error);

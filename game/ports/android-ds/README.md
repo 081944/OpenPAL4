@@ -46,16 +46,16 @@ python3 tools/ci/verify_apks.py \
 
 ## 在线更新与反馈
 
-普通版继续使用 `pal4GiteeReleaseRepo`，双屏版另用 `-Ppal4DsGiteeReleaseRepo=owner/repo`。
-双屏构建会拒绝非空的普通版更新参数，包括从 Gradle 环境变量继承的参数。
-本地默认不开启更新，CI 强制清空两个仓库参数。两个渠道可以使用同一个仓库，各自维护清单分支和发布标签。
+普通版使用 `-Ppal4OnlineUpdates=true`，双屏版单独使用 `-Ppal4DsOnlineUpdates=true`。
+两个开关默认关闭，CI 测试包也关闭更新。更新源沿用启动器的 CNB 和 GitHub 配置，
+只在对应仓库已发布双屏清单和同签名安装包时开启双屏更新。单屏更新开关不会开启双屏更新。
 
 | 版本 | 清单路径 | 标签示例 | 已签名更新包示例 |
 | --- | --- | --- | --- |
 | 普通版 | `updates/android.json` | `android-v0.1.27-c28` | `OpenPAL4-Android-0.1.27-arm64-update.apk` |
-| 双屏版 | `android-ds-update/latest.json` | `android-ds-v0.1.27-c28` | `OpenPAL4-Android-DS-0.1.27-c28.apk` |
+| 双屏版 | `updates/android-ds.json` | `android-ds-v0.1.27-c28` | `OpenPAL4-Android-DS-0.1.27-c28.apk` |
 
-清单字段沿用[安卓发布格式](../../../launcher/ports/android/GITEE_RELEASE_UPDATES.md)。双屏 APK 文件名中的版本和构建号须与清单一致，
+清单字段沿用[安卓发布格式](../../../launcher/ports/android/ANDROID_RELEASE_UPDATES.md)。双屏 APK 文件名中的版本和构建号须与清单一致，
 可选的 `platform` 字段须为 `android-ds`。发布时沿用原应用 ID 和签名。CI 生成的未签名 APK 只能用于测试。
 游戏反馈仍使用 `android` 平台字段，双屏版本号以 `ds-` 开头，不影响应用版本或更新比较。
 

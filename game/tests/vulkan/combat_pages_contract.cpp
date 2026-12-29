@@ -24,6 +24,7 @@
 #include "core/scripting/native_script_event_router.h"
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <array>
 #include <iostream>
 #include <cmath>
@@ -231,6 +232,27 @@ int main(int argc,char** argv) try {
         Check(state.controls.at("StaticRole1").image.value_or("").size()>0 &&
               state.controls.at("StaticMonster1").image.value_or("").size()>0,
               "Combat sequence did not resolve original atlas images");
+        {
+            auto& context=platform.UiContext();
+            Rml::Element* control=nullptr;
+            for(int i=0;i<context.GetNumDocuments() && !control;++i)
+                control=context.GetDocument(i)->QuerySelector("[data-name='StaticRole1']");
+            auto* layer=control?control->QuerySelector(".normal"):nullptr;
+            const auto& expected=*state.controls.at("StaticRole1").image;
+            Check(layer && layer->GetAttribute<Rml::String>("src","")==expected,"Combat rail lost its actual image");
+            // Hiding retains src. A same-image refresh must still restore
+            // display, and a changed live src must override the cached URI.
+            main.SetImage("StaticRole1",std::nullopt);
+            context.Update();
+            Check(!layer->IsVisible(),"Cleared Combat rail image remained visible");
+            sequence.Refresh(actors,2u);
+            context.Update();
+            Check(layer->IsVisible() && layer->GetAttribute<Rml::String>("src","")==expected,
+                  "Repeated Combat rail image did not become visible again");
+            layer->SetAttribute("src",*state.controls.at("StaticMonster1").image);
+            sequence.Refresh(actors,2u);
+            Check(layer->GetAttribute<Rml::String>("src","")==expected,"Combat rail trusted stale image state");
+        }
         for(const auto size:std::array{Rml::Vector2i{800,600},Rml::Vector2i{1280,720}}) {
             platform.UiContext().SetDimensions(size);
             const auto rail=main.PhysicalRectangle("StaticActionSequence");

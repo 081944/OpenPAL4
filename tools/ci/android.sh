@@ -37,15 +37,15 @@ beforeSettings { settings ->
     settings.dependencyResolutionManagement.repositories.maven { url = mirrorUrl }
 }
 GRADLE
-# Development artifacts are not the Gitee OTA channel and never use its signing key.
+# Development artifacts are not the official OTA channel and never use its signing key.
 "$work/gradle-8.9/bin/gradle" --no-daemon --max-workers=2 -I "$work/ci.init.gradle" -p "$repo/game/ports/$port" :app:assemblePublicRelease \
   -Ppal4OutputRoot="$work/build" -Ppal4Assets="$work/assets" -Ppal4Abis=arm64-v8a \
-  -Ppal4NativeWorkers=2 -Ppal4Sdl2Root="$work/SDL2-2.32.10" \
+  -Ppal4OnlineUpdates=false -Ppal4NativeWorkers=2 -Ppal4Sdl2Root="$work/SDL2-2.32.10" \
   -Ppal4SdlMixerRoot="$work/SDL2_mixer-2.8.1" -Ppal4FfmpegRoot="$work/ffmpeg" \
-  -Ppal4GiteeReleaseRepo= -Ppal4DsGiteeReleaseRepo= \
+  -Ppal4DsOnlineUpdates=false \
   -Ppal4ApplicationId="$app_id" -Ppal4VersionName="0.0.0-ci.${GITHUB_RUN_NUMBER:-1}" -Ppal4VersionCode="${GITHUB_RUN_NUMBER:-1}"
 config="$work/build$subdir/app/generated/source/buildConfig/publicRelease/org/pal4/port/BuildConfig.java"
-grep -Fq 'String GITEE_RELEASE_REPO = "";' "$config"
+grep -Fq 'boolean ONLINE_UPDATES = false;' "$config"
 apk="$work/build$subdir/app/outputs/apk/publicRelease/app-publicRelease-unsigned.apk"
 unzip -tq "$apk"
 for lib in pal4_launcher pal4_android; do unzip -Z1 "$apk" "lib/arm64-v8a/lib$lib.so"; done

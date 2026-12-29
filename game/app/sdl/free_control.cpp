@@ -416,7 +416,13 @@ void AdvanceChapterFreeControl(ChapterHost& s,float elapsed) {
     }
     struct IdleServices {
         ChapterHost& host;std::uint32_t index;
-        void ReleaseDialog(){} // 当前无自由交互对话owner；模态对白在上层门控。
+        void ReleaseDialog(){
+            // 0x424750 movement tail: this visitor reveals hidden GOBs, not dialogue UI.
+            const auto& player=host.players.Slots().at(index);
+            if(!host.scene_objects || !player.actor)return;
+            const auto sphere=ActorBindSphere(*player.actor);
+            if(sphere)host.scene_objects->RevealHidden(host.controller.OriginalState(),player.position,(*sphere)[3]);
+        }
         bool Completed(){const auto* playback=host.player_actions->Playback(index);return playback && playback->Completed();}
         std::string_view AnimationName(){return host.players.Slots()[index].animation;}
         std::uint32_t SetAnimation(std::string_view name){

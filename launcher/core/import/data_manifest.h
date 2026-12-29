@@ -1,4 +1,5 @@
 #pragma once
+#include "audio_catalog.h"
 #include "data_import.h"
 #include <algorithm>
 #include <charconv>
@@ -173,7 +174,7 @@ inline Manifest ParseManifest(Text doc, const DataLocations &locations, PackageK
             const auto member = path.substr(9);
             const auto slash = member.find('/');
             const auto kind = member.substr(0, slash);
-            Check(slash == Text::npos ? (Has(cpks, kind) || kind == "PALSound.cpk")
+            Check(slash == Text::npos ? (Has(cpks, kind) || kind == "PALSound.cpk" || kind == "Music.cpk")
                                       : ((Has(folders, kind) || kind == "PALSound") && !Has(scripts, ext)),
                   "游戏资源路径不正确");
             Check(ext != ".cpk" || e.size, "资源文件为空：" + std::string(path));
@@ -199,8 +200,21 @@ inline Manifest ParseManifest(Text doc, const DataLocations &locations, PackageK
     for (auto name : cpks)
         Check(kinds.contains(name), "数据包缺少 gamedata/" + std::string(name) + "，请验证原版文件后重新打包");
     for (auto name : folders)
-        Check(kinds.contains(name), "数据包缺少目录 gamedata/" + std::string(name));
-    Check(kinds.contains("PALSound") || kinds.contains("PALSound.cpk"), "数据包缺少 PALSound 或 PALSound.cpk");
+        if (name != "Music")
+            Check(kinds.contains(name), "数据包缺少目录 gamedata/" + std::string(name));
+    // Old v1 packages could contain a non-canonical PALSound.cpk and loose
+    // music. Music.cpk identifies the deterministic two-archive convention.
+    for (auto kind : {audio_cpk::Kind::Sound, audio_cpk::Kind::Music}) {
+        const auto archive = audio_cpk::ArchiveName(kind);
+        const auto folder = archive.substr(0, archive.size() - 4);
+        Check(kinds.contains(folder) != kinds.contains(archive),
+              "数据包应且只能包含一种音频来源：" + std::string(folder) + " 或 " + std::string(archive));
+        if (kinds.contains("Music.cpk") && kinds.contains(archive)) {
+            const auto &file = manifest.entries.at("gamedata/" + std::string(archive));
+            Check(file.size == audio_cpk::ArchiveSize(kind) && file.digest == audio_cpk::ExpectedDigest(kind),
+                  "音频 CPK 校验失败：" + std::string(archive));
+        }
+    }
     if (manifest.hasUi)
         for (auto name : markers)
             Check(manifest.entries.contains(std::string(ui) + std::string(name)),

@@ -249,7 +249,11 @@ struct DesktopPanel::Impl {
                 "height:"+px(b)+"line-height:"+px(b-2)+"font-size:"+px((hintStyle.empty()?16:12)*s)+"'>"+label+"</div>";
         };
         float statsLeft=left+12*s;
-        if(!panel.movie)add(Tab,anchor,mid-tab*.5f,tab,tab,rtl==open?"&gt;":"&lt;",
+        bool showTab=!panel.movie;
+#ifdef PAL4_DESKTOP_MACOS
+        showTab=showTab && !settings.hideArrow;
+#endif
+        if(showTab)add(Tab,anchor,mid-tab*.5f,tab,tab,rtl==open?"&gt;":"&lt;",
             panel.lock || panel.chase || panel.lethal);
         if(open && !panel.movie){
             const bool debug=settings.debug && active;

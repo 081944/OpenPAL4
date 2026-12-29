@@ -122,6 +122,27 @@ void RestoreContracts(){
         MonsterPathRestoreInput input{behavior,memory,rows,4};World world(paths);BehaviorPathEndpointState helper{};BehaviorHelperConfiguration::ConstructEndpoint(helper,3);
         Check(RestoreMonsterPath(1,helper,input,playback,world));Check(playback.Action()=="Z02");Near(playback.Time(),matching?.5f:0.f);
     }
+    BinaryXmlNode npc_group,npc_choice,npc_parameters;
+    npc_group.attributes={Text("NPCINFO_Behavior_GroupPathWayID","route")};
+    npc_choice.attributes={Int("NPCINFO_Behavior_ObjectType",0)};
+    npc_parameters.name="AAB_NPC_parameters";
+    npc_choice.children={npc_parameters};npc_group.children={npc_choice};
+    for(bool npc:{false,true})for(float saved:{-1.f,2.f,std::nextafter(2.f,3.f),7.f}){
+        auto model=Model(false,false);ActorPlayback playback(model,"401",EmptyMessages());
+        BinaryXmlNode memory;
+        memory.attributes={Int(npc?"AAB_NPC_memory_last_behavior_id":"AAB_MST_memory_last_behavior_id",0),
+                           Float(npc?"AAB_NPC_memory_actiontime":"AAB_MST_memory_actiontime",saved)};
+        World world(paths);BehaviorPathEndpointState helper{};BehaviorHelperConfiguration::ConstructEndpoint(helper,3);
+        if(npc)Check(RestoreNpcPath(0,helper,npc_group,memory,rows,4,playback,world));
+        else Check(RestoreMonsterPath(0,helper,{behavior,memory,rows,4},playback,world));
+        Check(world.bound && world.registered && world.removes==0 && playback.Action()=="Z02");
+        Near(playback.Time(),saved==2.f?2.f:0.f); // Reject stale time, never clamp to end.
+        playback.Seek(.5f);
+        Check(!playback.TrySeek(7.f));Near(playback.Time(),.5f);
+        Reject([&]{playback.Seek(7.f);});
+        Reject([&]{(void)playback.TrySeek(std::numeric_limits<float>::quiet_NaN());});
+        world.RemoveElement(helper);world.ReleaseAssociation(helper);
+    }
     for(int failure=0;failure<5;++failure){
         auto model=Model();ActorPlayback playback(model,"401",EmptyMessages());BinaryXmlNode memory;
         if(failure==4)memory.attributes={Int("AAB_MST_memory_last_behavior_id",0),Float("AAB_MST_memory_actiontime",std::numeric_limits<float>::infinity())};
