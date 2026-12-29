@@ -43,6 +43,9 @@ public:
         std::filesystem::create_directories(root);
     }
     virtual bool Poll(std::ostream&) { return true; }
+    // A runtime exception is ending this play session. Preserve its cause
+    // before UI and combat teardown can fail independently.
+    virtual void ReportRuntimeFailure(const char*) noexcept {}
     // Slow media can make even a small truncate/write/close stall a frame.
     // Hosts without a live consumer can keep just the final scene snapshot.
     virtual bool LiveStatus() const { return true; }

@@ -18,6 +18,8 @@ namespace pal4::portable {
 class ICombatWorldSceneRenderOwner {
 public:
     virtual ~ICombatWorldSceneRenderOwner() = default;
+    // Commit on success only. On failure no reference to the candidate may
+    // survive; only a successfully prepared world is paired with ReleaseWorld.
     virtual void PrepareWorld(CombatWorldScene&) = 0;
     virtual void ReleaseWorld(CombatWorldScene&) = 0;
 };

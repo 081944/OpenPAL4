@@ -243,11 +243,14 @@ int main() {
         write();
         assert(!pending());
     }
-    for (auto kind : {dev::RecoveryKind::terminate,dev::RecoveryKind::abort_signal,dev::RecoveryKind::cpu_exception}) {
+    for (auto kind : {dev::RecoveryKind::terminate,dev::RecoveryKind::abort_signal,dev::RecoveryKind::cpu_exception,
+                      dev::RecoveryKind::runtime_failure}) {
         record.kind = kind;
         write();
         const auto crash = pending();
         assert(crash && crash->body.find("\"platform\":\"switch\"") != std::string::npos);
+        assert(crash->body.find(kind == dev::RecoveryKind::runtime_failure
+                                ? "\"reason\":\"process\"" : "\"reason\":\"native\"") != std::string::npos);
         assert(crash->body == pending()->body);
         const auto reply = "{\"reportId\":\"" + crash->id + "\"}";
         assert(!crash->accept(503,reply).empty() && pending());

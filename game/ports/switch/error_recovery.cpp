@@ -30,8 +30,7 @@ template<std::size_t N> void Copy(char (&out)[N],const char* text) noexcept {
     }
     out[n]=0;
 }
-[[noreturn]] void Recover(pal4::dev::RecoveryKind kind,const char* text,const ThreadExceptionDump* dump) noexcept {
-    if(recovering.test_and_set(std::memory_order_relaxed))std::_Exit(0);
+bool SaveRecord(pal4::dev::RecoveryKind kind,const char* text,const ThreadExceptionDump* dump) noexcept {
     pal4::dev::RecoveryRecord record;
     record.kind=kind;record.tick=armGetSystemTick();Copy(record.build,build_version);
     Copy(record.artifact_sha256,artifact);Copy(record.message,text);
@@ -49,7 +48,11 @@ template<std::size_t N> void Copy(char (&out)[N],const char* text) noexcept {
     record.handoff_result=handoff_result;
     // Dedicated raw FS handles avoid newlib FILE/iostream locks that might be
     // held by the failed thread. A failed write does not cancel loader return.
-    if(file_ready)(void)fsFileWrite(&recovery_file,0,&record,sizeof(record),FsWriteOption_Flush);
+    return file_ready && R_SUCCEEDED(fsFileWrite(&recovery_file,0,&record,sizeof(record),FsWriteOption_Flush));
+}
+[[noreturn]] void Recover(pal4::dev::RecoveryKind kind,const char* text,const ThreadExceptionDump* dump) noexcept {
+    if(recovering.test_and_set(std::memory_order_relaxed))std::_Exit(0);
+    (void)SaveRecord(kind,text,dump);
     pal4::dev::ShutdownErrorRecovery();
     // No unwinding, atexit handlers, console wait, fatalThrow or svcBreak.
     // libnx's normal service shutdown and loader-return trampoline remain used.
@@ -59,6 +62,12 @@ void Terminate() noexcept {Recover(pal4::dev::RecoveryKind::terminate,"std::term
 void AbortSignal(int) {Recover(pal4::dev::RecoveryKind::abort_signal,"SIGABRT",nullptr);}
 }
 namespace pal4::dev {
+void RecordRuntimeFailure(const char* message) noexcept {
+    if(!file_ready || recovering.test_and_set(std::memory_order_relaxed))return;
+    // Preserve the first error if cleanup itself later calls terminate().
+    if(!SaveRecord(RecoveryKind::runtime_failure,message,nullptr))
+        recovering.clear(std::memory_order_relaxed);
+}
 void InitializeErrorRecovery(const char* version,bool armDevLauncher) noexcept {
     if(initialized)return;
     initialized=true;

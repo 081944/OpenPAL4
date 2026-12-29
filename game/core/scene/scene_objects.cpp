@@ -567,6 +567,7 @@ struct SceneObjects::Impl final:pal4::IScriptObjectVisibilityRuntime,pal4::IGame
     void ApplyScale(std::uint32_t object,float scale,std::uint32_t mode) override {
         Require(mode==0 && std::isfinite(scale),"invalid GOB scale");const auto i=Index(object);states[i].scale=scale;
         if(objects[i].resource)objects[i].resource->SetRoot(states[i].position,states[i].rotation,scale,false);
+        if(objects[i].effect)objects[i].effect->SetParentTransform(ObjectModel(i));
     }
     void SetObjectPosition(std::size_t index,Point3 position){
         auto& state=states[index];
@@ -577,6 +578,7 @@ struct SceneObjects::Impl final:pal4::IScriptObjectVisibilityRuntime,pal4::IGame
             PublishMachine(index);
         }else state.position=position;
         if(object.resource)object.resource->SetRoot(state.position,state.rotation,state.scale,false);
+        if(object.effect)object.effect->SetParentTransform(ObjectModel(index));
         SyncMovement(index);
         Refresh();
     }
@@ -614,7 +616,11 @@ struct SceneObjects::Impl final:pal4::IScriptObjectVisibilityRuntime,pal4::IGame
         }
         else if(type==8){
             Require(effects!=nullptr,"GOB effect playback owner is not bound");auto& target=objects[index];
-            if(!target.effect){const auto config=ReadGobEffectParameters(arena.catalog.gobs[index].config);Require(config.has_value(),"GOB effect configuration is missing");const auto& state=states[index];auto matrix=InstanceMatrix(state.position,state.rotation);for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)matrix[c*4+r]*=state.scale;target.effect=std::make_unique<GobEffectInstance>(*config,matrix,*effects);}
+            if(!target.effect){
+                const auto config=ReadGobEffectParameters(arena.catalog.gobs[index].config);
+                Require(config.has_value(),"GOB effect configuration is missing");
+                target.effect=std::make_unique<GobEffectInstance>(*config,ObjectModel(index),*effects);
+            }
             target.effect->SetVisible(value!=0);states[index].visible=value;target.initial_effect_pending=false;
         }else SetBaseVisible(object,value);
     }

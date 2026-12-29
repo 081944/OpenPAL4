@@ -89,9 +89,7 @@
 #include "scene_trap_input_driver.h"
 #include "scene_trap_contact_input_driver.h"
 #endif
-#if PAL4_SDL_DESKTOP_INPUT || defined(__ANDROID__) || defined(PAL4_IOS)
 #include "vulkan_cg.h"
-#endif
 #include "core/session/cg.h"
 #include "core/saves/save_thumbnail_png.h"
 #include "sdl_global_state.h"
@@ -457,10 +455,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
         {
         auto* backend=&vulkanPlatform->Backend();vulkanPlatform->BindChapter(h,o.no_shadows);
-#if PAL4_SDL_DESKTOP_INPUT || defined(__ANDROID__) || defined(PAL4_IOS)
         h.scene_cg=pal4::vulkan::CreateVulkanChapterCg(vulkanPlatform->NativeHost(),*backend,
             [&h]{return fs::path(h.game_data);},vertexShader,host.ShaderPath("combat_oldtv.frag.spv"));
-#endif
         h.trace<<"PAL4 " PAL4_TEST_VERSION " renderer="<<backend->device().info().renderer<<std::endl;
         h.trace<<"vulkan_submission_slots="<<vulkanPlatform->NativeHost().frameSlotCount()<<std::endl;
         h.trace<<"shadow_mode="<<(o.no_shadows?"disabled":"original")<<std::endl;
@@ -5513,6 +5509,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     previous=Ticks();
                     continue;
                 }catch(const std::exception& error){
+                    host.ReportRuntimeFailure(error.what());
                     h.trace<<"first_runtime_failure="<<error.what()<<std::endl;
                     std::ofstream first_error(o.logs/"first-runtime-error.txt",std::ios::trunc);
                     first_error<<error.what()<<std::endl;
@@ -5520,6 +5517,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     close_combat_after_failure();
                     throw;
                 }catch(...){
+                    host.ReportRuntimeFailure("non-standard exception");
                     h.trace<<"first_runtime_failure=non-standard exception"<<std::endl;
                     std::ofstream first_error(o.logs/"first-runtime-error.txt",std::ios::trunc);
                     first_error<<"non-standard exception"<<std::endl;

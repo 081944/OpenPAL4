@@ -50,6 +50,9 @@ public:
     bool NeedsSdlVideo() const override { return false; }
     bool UseLauncherOverlay() const override { return launcherShown_; }
     bool LiveStatus() const override { return control_ != nullptr; }
+    void ReportRuntimeFailure(const char* message) noexcept override {
+        pal4::dev::RecordRuntimeFailure(message);
+    }
 
     bool Poll(std::ostream& trace) override {
         if (!appletMainLoop()) return false;
