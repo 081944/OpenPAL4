@@ -116,11 +116,38 @@ public:
 };
 }
 
+// SDL creates its UIWindow before it belongs to a scene. A portrait frame
+// copied from the launcher can outlive the rotation and clip the Metal view.
+static bool PortraitBounds(UIWindowScene *scene) {
+    const CGSize size = scene.coordinateSpace.bounds.size;
+    return size.width < size.height;
+}
+
+static void FitGameWindow(UIWindow *window) {
+    UIWindowScene *scene = window.windowScene;
+    if (!scene || scene != gameScene) return;
+    CGRect bounds = scene.coordinateSpace.bounds;
+    if (CGRectIsEmpty(bounds) || bounds.size.width < bounds.size.height) return;
+    if (!CGRectEqualToRect(window.frame, bounds)) window.frame = bounds;
+    // SDL's controller reports the new bounds in points during layout.
+    // The Metal view updates drawableSize in pixels in the same layout pass.
+    [window layoutIfNeeded];
+}
+
 @interface PAL4SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
 
 @implementation PAL4SceneDelegate
+- (void)windowScene:(UIWindowScene *)scene didUpdateCoordinateSpace:(id<UICoordinateSpace>)previous
+        interfaceOrientation:(UIInterfaceOrientation)orientation traitCollection:(UITraitCollection *)traits {
+    if (scene == gameScene) FitGameWindow(self.window);
+}
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+- (void)windowScene:(UIWindowScene *)scene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previous API_AVAILABLE(ios(26.0)) {
+    if (scene == gameScene) FitGameWindow(self.window);
+}
+#endif
 - (void)sceneWillResignActive:(UIScene *)scene {
     if (scene != gameScene) return;
     StopMotion();
@@ -135,6 +162,7 @@ public:
 }
 - (void)sceneDidBecomeActive:(UIScene *)scene {
     if (scene == gameScene && self.window && SDL_WasInit(SDL_INIT_EVENTS)) {
+        FitGameWindow(self.window);
         SDL_Event event{};
         event.type = SDL_APP_DIDENTERFOREGROUND;
         SDL_PushEvent(&event);
@@ -153,12 +181,12 @@ void AttachIosWindow(SDL_Window* window) {
     if (!SDL_GetWindowWMInfo(window, &info)) throw std::runtime_error(SDL_GetError());
     UIWindow *native = info.info.uikit.window;
     native.windowScene = gameScene;
-    native.frame = gameScene.coordinateSpace.bounds;
     ((PAL4SceneDelegate *)gameScene.delegate).window = native;
     SDL_ShowWindow(window);
     // The launcher also accepts portrait. Re-evaluate after the SDL controller
     // (landscape only) owns the scene, not while the launcher is still visible.
-    if (UIInterfaceOrientationIsPortrait(gameScene.interfaceOrientation)) {
+    if (UIInterfaceOrientationIsPortrait(gameScene.interfaceOrientation) ||
+        PortraitBounds(gameScene)) {
         if (@available(iOS 16.0, *)) {
             [native.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
             auto *geometry = [[UIWindowSceneGeometryPreferencesIOS alloc]
@@ -169,7 +197,18 @@ void AttachIosWindow(SDL_Window* window) {
         } else {
             [UIViewController attemptRotationToDeviceOrientation];
         }
+        // Give UIKit a chance to finish the asynchronous rotation before
+        // SDL creates its Metal view. A denied request must not block startup.
+        const double deadline = NSProcessInfo.processInfo.systemUptime + 1.0;
+        while (gameScene.activationState == UISceneActivationStateForegroundActive &&
+               PortraitBounds(gameScene) &&
+               NSProcessInfo.processInfo.systemUptime < deadline) {
+            @autoreleasepool {
+                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            }
+        }
     }
+    FitGameWindow(native);
 }
 
 TouchInsets IosTouchInsets(SDL_Window* window) {
