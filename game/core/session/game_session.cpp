@@ -759,7 +759,10 @@ void CreateChapterSceneObjects(ChapterHost& session){
         session.controller.TickOriginalFloorSound(elapsed,floor);
     };
     bindings.control.reset_actor_and_sync=[&session](std::uint32_t flag){ResetServices reset(session);session.controller.ResetAndSync(flag!=0,reset);};
-    bindings.control.process_ui_events=[&session](std::uint32_t flag){session.scene_ui.ShowScene(flag!=0);};
+    bindings.control.process_ui_events=[&session](std::uint32_t flag){
+        session.scene_ui.ShowScene(flag!=0);
+        session.machine_services->SetControlLocked(flag==0);
+    };
     bindings.control.current_actor=[&session](){const auto actor=session.controller.State().actor;return actor?session.players.ActorIdentity(*actor):0u;};
     bindings.control.set_actor_state=[&session](std::uint32_t actor,std::string_view action){
         const auto slot=session.controller.State().actor;

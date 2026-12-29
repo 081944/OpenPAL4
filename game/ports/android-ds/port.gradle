@@ -7,6 +7,7 @@ android {
         manifestPlaceholders.pal4AppLabel = providers.gradleProperty('pal4AppLabel').getOrElse('仙剑四 · 双屏测试')
         externalNativeBuild.cmake.arguments '-DPAL4_ANDROID_DUAL_SCREEN=ON'
     }
+    sourceSets.test.java.srcDir('../../android-ds/tests/java')
     sourceSets.main.java.srcDir('../../android-ds/java')
     sourceSets.main.java.include 'org/pal4/port/SecondaryScreen.java', 'org/pal4/port/MapPanel.java',
         'org/pal4/port/MapArtwork.java', 'org/pal4/port/BattlePanel.java', 'org/pal4/port/BattleArt.java',

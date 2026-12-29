@@ -42,7 +42,29 @@ final class MapPanel extends View {
     private Bitmap map, actor, ui;
     private final ArrayList<Symbol> symbols = new ArrayList<>();
     int mapVersion;
-    private int x = -1, y = -1, leader = -1, actions, pressed = -1;
+    private int x = -1, y = -1, leader = -1, pressed = -1;
+    private final FieldButtons buttons = new FieldButtons();
+
+    static final class FieldButtons {
+        // A chest can lock control before the first reward and between messages.
+        // Retain the last layout, never the permission to invoke its actions.
+        private static final int INTERACTION_LOCK = -1;
+        private int mask;
+        private boolean locked;
+
+        boolean update(int next, boolean reset) {
+            boolean hold = next == INTERACTION_LOCK;
+            int visible = hold ? (reset ? 0 : mask) : next;
+            boolean changed = locked != hold || mask != visible;
+            mask = visible;
+            locked = hold;
+            return changed;
+        }
+
+        boolean hasPortrait() { return mask != 0; }
+        boolean visible(int action) { return (mask & (1 << (action-1))) != 0; }
+        boolean enabled(int action) { return !locked && visible(action); }
+    }
     // A confirmed tap keeps its gold frame until the game answers with a menu
     // or a new field frame. This is separate from the finger still being down.
     private int openingTab = -1;
@@ -105,7 +127,10 @@ final class MapPanel extends View {
     }
 
     void setBattleVisible(boolean active) {
-        if (active) pressed = openingTab = -1;
+        if (active) {
+            pressed = openingTab = -1;
+            buttons.update(0, true);
+        }
         setVisibility(active ? INVISIBLE : VISIBLE);
         // Only a visible world map or full-screen menu covers the floating tools.
         // update() can skip an unchanged map on the first frame after battle.
@@ -116,12 +141,13 @@ final class MapPanel extends View {
                 int version, int width, int height, int[] pixels, int[] markers, int mask, int nextSpeed) {
         boolean changed = !title.equals(next) || (version == 0) != (mapVersion == 0) ||
             (map != null && (map.getWidth() != width || map.getHeight() != height));
-        if (openingTab < 0 && !changed && !menu && actions == mask && mapVersion == version && x == px && y == py &&
+        boolean buttonsChanged = buttons.update(mask, changed || menu);
+        if (openingTab < 0 && !changed && !menu && !buttonsChanged && mapVersion == version && x == px && y == py &&
             rotation == angle && leader == nextLeader && speed == nextSpeed) return;
         if (menu) { endTouch(); ui = null; }
         menu = false;
         openingTab = -1;
-        actions = mask;
+        if (pressed > 0 && pressed <= SPEED && !buttons.enabled(pressed)) pressed = -1;
         speed = nextSpeed;
         if (changed) {
             follow = true;
@@ -199,7 +225,7 @@ final class MapPanel extends View {
     }
 
     private float fit() {
-        return Math.min(((available(SPEED) ? 1080 : 1250)+extraX)/map.getWidth(), (665+extraY)/map.getHeight());
+        return Math.min(((buttons.visible(SPEED) ? 1080 : 1250)+extraX)/map.getWidth(), (665+extraY)/map.getHeight());
     }
     // Keep the original tracking zoom so a larger viewport reveals more of the map.
     private float cover() { return Math.max(1280f/map.getWidth(), 846f/map.getHeight()); }
@@ -235,7 +261,7 @@ final class MapPanel extends View {
             panY = 436+extraY/2 - (hasPlayer() ? y : map.getHeight()*.5f) * zoom;
         }
         float w = map.getWidth()*zoom, h = map.getHeight()*zoom;
-        if (!follow && available(SPEED) && w <= 1081+extraX) panX = (1120+extraX-w)/2;
+        if (!follow && buttons.visible(SPEED) && w <= 1081+extraX) panX = (1120+extraX-w)/2;
         else panX = w <= 1280+extraX ? (1280+extraX-w)/2 : clamp(panX, 1280+extraX-w, 0);
         panY = h < 846+extraY ? 455+(extraY-h)/2 : clamp(panY, 846+extraY-h, 0);
         // Keep the player clear of the header and side buttons at the map boundary.
@@ -276,8 +302,6 @@ final class MapPanel extends View {
         else caption(c, "▼", 0, 0, 41);
         c.restore();
     }
-
-    private boolean available(int action) { return (actions & (1 << (action-1))) != 0; }
 
     private final Paint wash = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path roundClip = new Path();
@@ -332,13 +356,13 @@ final class MapPanel extends View {
             c.restore();
         }
         c.save(); c.translate(extraX,0);
-        if (actions != 0 && leader >= 0) {
+        if (buttons.hasPortrait() && leader >= 0) {
             sprite(c,"zhujiemian0/youshangkuang",1127,0,154,202);
             if (leader != 0 || !sprite(c,"zhujiemian0/touxianganniu1",1138,40,109,109))
                 sprite(c,FACES[leader],1145,41,96,103);
             sprite(c,"zhujiemian0/xue1",1138,40,109,109);
         }
-        if (available(8) && !sprite(c,"zhujiemian0/bangzhuanniu1",1214,6,61,58))
+        if (buttons.visible(8) && !sprite(c,"zhujiemian0/bangzhuanniu1",1214,6,61,58))
             caption(c,"帮助",1230,38,31);
         c.restore();
     }
@@ -369,7 +393,7 @@ final class MapPanel extends View {
         c.save(); c.translate(extraX,extraY/2);
         int y = SHORTCUT_Y;
         for (int action : SHORTCUTS) {
-            if (!available(action)) continue;
+            if (!buttons.visible(action)) continue;
             if (y != SHORTCUT_Y) {
                 p.setColor(0xff478588);
                 p.setStrokeWidth(4);
@@ -394,7 +418,7 @@ final class MapPanel extends View {
         sprite(c, "gy0/ditiao", 0, 931, 1172+extraX, 29);
         // Match sysToolBar.rml's 97 x 76 slots and transparent 16px sprite padding.
         for (int i = 0; i < TABS.length; i++) {
-            boolean active = available(i+1);
+            boolean active = buttons.visible(i+1);
             boolean selected = openingTab == i+1 || (pressed == i+1 && !dragging);
             Bitmap icon = art.tabs[i][!active ? 2 : selected ? 1 : 0];
             float padX = 16f * 97 / (i == 0 ? 99 : i == 4 ? 106 : 97);
@@ -533,11 +557,11 @@ final class MapPanel extends View {
         if (map != null && ((py < 150 && px < 150) || (py < 122 && Math.abs(px-640-extraX/2) < 225))) return COMPASS;
         px -= extraX;
         if (px > 1200 && py < 72) return 8;
-        if (actions != 0 && leader >= 0 && px > 1127 && py < 170) return 1;
+        if (buttons.hasPortrait() && leader >= 0 && px > 1127 && py < 170) return 1;
         py -= extraY/2;
         int y = SHORTCUT_Y;
         for (int action : SHORTCUTS) {
-            if (!available(action)) continue;
+            if (!buttons.visible(action)) continue;
             if (Math.abs(px-SHORTCUT_X) <= 76 && py >= y-68 && py <= y+87) return action;
             y += SHORTCUT_STEP;
         }
@@ -559,6 +583,7 @@ final class MapPanel extends View {
             startY = lastY = py;
             dragging = false;
             pressed = hit(px, py);
+            if (pressed > 0 && pressed <= SPEED && !buttons.enabled(pressed)) pressed = -1;
             break;
         case MotionEvent.ACTION_POINTER_DOWN:
             pressed = -1;
@@ -583,7 +608,7 @@ final class MapPanel extends View {
                 } else if (action == COMPASS) {
                     follow = !follow;
                     if (!follow) zoom = fit();
-                } else if (available(action)) {
+                } else if (buttons.enabled(action)) {
                     if (action <= TABS.length) openingTab = action;
                     SecondaryScreen.nativeAction(action);
                 }

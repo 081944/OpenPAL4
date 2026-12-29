@@ -18,6 +18,8 @@ public:
     MachineServices(const MachineServices&)=delete;
     MachineServices& operator=(const MachineServices&)=delete;
     SceneMachineBindings Bindings();
+    bool ControlLocked() const { return control_locked_; }
+    void SetControlLocked(bool locked) { control_locked_ = locked; }
     std::uint32_t MachineConfigNode(std::uint32_t) override;
     std::uint32_t FindCondition(std::uint32_t,std::uint32_t) override;
     std::int32_t ReadConditionInt(std::uint32_t,std::string_view,std::int32_t) override;
@@ -30,6 +32,7 @@ public:
     void RemoveInventoryItem(std::int32_t,std::int32_t) override;
     void ShowHint(std::string_view,float,float,float,std::uint32_t,std::uint32_t) override;
 private:
+    bool control_locked_{};
     InventoryRecord Record(std::uint32_t) const;
     Inventory& inventory_;
     PlayerEquipment& equipment_;

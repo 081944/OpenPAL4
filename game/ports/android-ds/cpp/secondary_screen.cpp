@@ -131,6 +131,7 @@ pal4::android::SurfaceSize panelSize;
 // Only the SDL thread reads and writes this frame state.
 bool routed = false;
 bool fieldHudHidden = false;
+bool fieldInteraction = false;
 std::shared_ptr<const UiFrame> latestUi;
 
 struct MapCache {
@@ -285,14 +286,24 @@ static void ProcessBattleTap(vulkan::RmlCombatFactory* factory) {
 
 SecondaryFrame BeginSecondaryFrame(const portable::ChapterHost& host, bool usePhysicalPad,
                                    vulkan::RmlCombatFactory* factory) {
+    static bool restoreFieldHud = false;
     const auto generation = displayGeneration.load();
     if (frameGeneration != generation) {
         frameGeneration = generation;
+        restoreFieldHud = false;
         latestUi.reset();
         battleVisible = false;
         routed = false;
     }
     SecondaryFrame frame{SecondaryActive(), action.exchange(0)};
+    // Input permissions are sampled before the Rml HUD's Sync(). On the first
+    // unlocked frame the shortcut page may still be hidden from the last frame.
+    const bool locked = !host.scene_ui.hud_visible && host.machine_services &&
+                        host.machine_services->ControlLocked();
+    fieldInteraction = frame.active && (locked || restoreFieldHud ||
+        (host.interaction_hints && host.interaction_hints->View().visible));
+    restoreFieldHud = frame.active && locked;
+    if (fieldInteraction) frame.action = 0;
     if (frame.active && factory) ProcessBattleTap(factory);
     fieldHudHidden = frame.active && usePhysicalPad && !host.scene_ui.jump_hint_visible &&
         !host.scene_ui.progress_visible && !(host.ui_countdown && !host.ui_countdown->Text().empty());
@@ -361,6 +372,9 @@ void PublishSecondaryScreen(const portable::ChapterHost* host, unsigned actions,
         }
 
         if (host && state == 1 && host->arena) {
+            // MapPanel reserves -1 for a transient input lock. Zero is still a
+            // genuine update (e.g. a cutscene with no available controls).
+            if (fieldInteraction) frame->actions = -1;
             const auto& desc = host->arena->description;
             frame->title = desc.title.empty() ? desc.world + "/" + desc.scene : desc.title;
             if (host->minimap) {
