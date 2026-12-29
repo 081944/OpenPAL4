@@ -20,7 +20,8 @@ def trackedAndroidName = trackedVersion('android.txt').map { name ->
     name
 }
 def androidVersionName = providers.gradleProperty('pal4VersionName').orElse(trackedAndroidName).get()
-def versionCodeText = providers.gradleProperty('pal4VersionCode').orElse(trackedVersion('android-code.txt')).get()
+def trackedAndroidCode = trackedVersion(dualScreen ? 'android-ds-code.txt' : 'android-code.txt')
+def versionCodeText = providers.gradleProperty('pal4VersionCode').orElse(trackedAndroidCode).get()
 if (!(versionCodeText ==~ /[1-9][0-9]{0,9}/) || versionCodeText.toLong() > 2100000000L)
     throw new GradleException('pal4VersionCode must be in [1,2100000000]')
 def androidVersionCode = versionCodeText.toInteger()

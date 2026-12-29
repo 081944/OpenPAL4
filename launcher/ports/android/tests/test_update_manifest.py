@@ -40,24 +40,29 @@ class AndroidManifestTest(unittest.TestCase):
         self.assertEqual(manifest["size"], len(payload))
         self.assertEqual(manifest["sha256"], hashlib.sha256(payload).hexdigest())
 
-    def test_dual_screen_uses_its_own_package_and_history(self):
-        dual = self.root / "OpenPAL4-Android-DS-0.5.2-c31.apk"
+    def test_dual_screen_uses_its_own_code_package_and_history(self):
+        (self.root / "android-ds-code.txt").write_text("32\n", encoding="utf-8")
+        dual = self.root / "OpenPAL4-Android-DS-0.5.2-c32.apk"
         dual.write_bytes(self.apk.read_bytes())
-        notes = "【0.5.2 · 31】\n双屏更新"
+        notes = "【0.5.2 · 32】\n双屏更新"
         (self.root / "android-ds-notes.txt").write_text(notes, encoding="utf-8")
+        self.assertEqual(json.loads(self.manifest(self.badging))["versionCode"], 31)
         (self.root / "android-notes.txt").write_text("unrelated", encoding="utf-8")
-        badging = self.badging.replace("org.pal4.port", "org.pal4.port.dual")
+        dual_badging = self.badging.replace("org.pal4.port", "org.pal4.port.dual")
+        badging = dual_badging.replace("versionCode='31'", "versionCode='32'")
         with patch("write_update_manifest.subprocess.check_output", return_value=badging):
             data = json.loads(manifest_for(dual, "aapt", None, self.root, dual=True))
             self.assertEqual(data["platform"], "android-ds")
-            self.assertEqual(data["tag"], "android-ds-v0.5.2-c31")
+            self.assertEqual(data["versionCode"], 32)
+            self.assertEqual(data["tag"], "android-ds-v0.5.2-c32")
             self.assertEqual(data["file"], dual.name)
             self.assertEqual(data["releaseNotes"], notes)
             with self.assertRaises(ValueError):
                 manifest_for(self.apk, "aapt", None, self.root, dual=True)
-        with patch("write_update_manifest.subprocess.check_output", return_value=self.badging):
-            with self.assertRaisesRegex(ValueError, "application ID"):
-                manifest_for(dual, "aapt", None, self.root, dual=True)
+        for wrong in (dual_badging, badging.replace("org.pal4.port.dual", "org.pal4.port")):
+            with self.subTest(badging=wrong), patch("write_update_manifest.subprocess.check_output", return_value=wrong):
+                with self.assertRaisesRegex(ValueError, "application ID"):
+                    manifest_for(dual, "aapt", None, self.root, dual=True)
 
     def test_wrong_build_rejected(self):
         for badging in (self.badging.replace("versionCode='31'", "versionCode='30'"),

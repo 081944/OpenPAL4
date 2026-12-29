@@ -34,8 +34,9 @@ SDL 和 FFmpeg，后续可复用构建镜像及节点上的 Gradle 缓存。
 
 ### 发布前检查
 
-- 核对 [双屏说明](../../../launcher/versions/android-ds-notes.txt) 首条记录与 `android.txt`、
-  `android-code.txt` 的版本和构建号一致。每次发布新包必须递增构建号。
+- 双屏版与普通 Android 共用版本名 `android.txt`。每次发布双屏新包时递增
+  [双屏构建号](../../../launcher/versions/android-ds-code.txt)，保留普通版的 `android-code.txt`。
+  在[双屏更新说明](../../../launcher/versions/android-ds-notes.txt)顶部添加对应版本名和构建号的记录。
 - 正式包使用 `org.pal4.port.dual`，仅包含 ARM64，关闭调试、开启双屏在线更新，不带游戏数据。
   签名必须匹配双屏 0.1.39 c41 证书，校验 v2、v3 签名和 APK 对齐后生成清单。
 - 流水线为本次提交创建 CNB Release，上传签名 APK、`latest.json` 和 `SHA256SUMS.txt`。
@@ -90,7 +91,7 @@ python3 tools/ci/verify_apks.py \
 | 版本 | 清单路径 | 标签示例 | 已签名更新包示例 |
 | --- | --- | --- | --- |
 | 普通版 | `updates/android.json` | `android-v0.1.27-c28` | `OpenPAL4-Android-0.1.27-arm64-update.apk` |
-| 双屏版 | `updates/android-ds.json` | `android-ds-v0.2.0-c44` | `OpenPAL4-Android-DS-0.2.0-c44.apk` |
+| 双屏版 | `updates/android-ds.json` | `android-ds-v0.2.0-c45` | `OpenPAL4-Android-DS-0.2.0-c45.apk` |
 
 清单字段沿用[安卓发布格式](../../../launcher/ports/android/ANDROID_RELEASE_UPDATES.md)。双屏 APK 文件名中的版本和构建号须与清单一致，
 可选的 `platform` 字段须为 `android-ds`。发布时沿用原应用 ID 和签名。GitHub Actions 的未签名测试包不能用作在线更新。

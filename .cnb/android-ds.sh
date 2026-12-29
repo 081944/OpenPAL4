@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 : "${PAL4_ANDROID_DEPS:?Missing the CNB Android dependency image}"
 : "${ANDROID_HOME:?Missing Android SDK}"
 version=$(<launcher/versions/android.txt)
-code=$(<launcher/versions/android-code.txt)
+code=$(<launcher/versions/android-ds-code.txt)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $code =~ ^[1-9][0-9]*$ ]]
 python3 -B -m unittest discover -s tools/ci -p test_cnb_release.py
 python3 -B -m unittest discover -s launcher/ports/android/tests -p test_update_manifest.py

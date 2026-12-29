@@ -49,14 +49,15 @@ def release_notes(versions, port, code, notes, channel="android"):
 def manifest_for(apk, aapt, notes, versions=VERSIONS, *, dual=False):
     core = (versions / "core.txt").read_text(encoding="utf-8").strip()
     port = (versions / "android.txt").read_text(encoding="utf-8").strip()
-    code = (versions / "android-code.txt").read_text(encoding="utf-8").strip()
+    channel = "android-ds" if dual else "android"
+    code_file = versions / f"{channel}-code.txt"
+    code = code_file.read_text(encoding="utf-8").strip()
     if not CORE_VERSION.fullmatch(core):
         raise ValueError("Expected a numeric x.y.z in launcher/versions/core.txt")
     if not ANDROID_VERSION.fullmatch(port) or ".." in port:
         raise ValueError("Invalid Android version in launcher/versions/android.txt")
     if not ANDROID_CODE.fullmatch(code) or int(code) > 2_100_000_000:
-        raise ValueError("Invalid Android version code in launcher/versions/android-code.txt")
-    channel = "android-ds" if dual else "android"
+        raise ValueError(f"Invalid Android version code in launcher/versions/{code_file.name}")
     app_id = "org.pal4.port.dual" if dual else "org.pal4.port"
     expected = (f"OpenPAL4-Android-DS-{port}-c{code}.apk" if dual
                 else f"OpenPAL4-Android-{port}-arm64-update.apk")

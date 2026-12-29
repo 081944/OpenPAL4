@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools="${ANDROID_HOME:?}/build-tools/35.0.0"
 out=build/cnb-apk
 version=$(<launcher/versions/android.txt)
-code=$(<launcher/versions/android-code.txt)
+code=$(<launcher/versions/android-ds-code.txt)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $code =~ ^[1-9][0-9]*$ ]]
 apk="OpenPAL4-Android-DS-$version-c$code.apk"
 temp=$(mktemp -d)
