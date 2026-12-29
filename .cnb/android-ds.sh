@@ -2,8 +2,9 @@
 # Produce the dual-screen release candidate only. Signing is a separate step.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-[[ ${CNB_BRANCH:-} == dev && ${CNB_COMMIT:-} =~ ^[[:xdigit:]]{40}$ ]] || {
-  echo 'Expected a dev build with a full CNB commit SHA' >&2
+[[ ${CNB_REPO_SLUG_LOWERCASE:-} == palmmuse/openpal4ds && ${CNB_BRANCH:-} == dev &&
+   ${CNB_EVENT:-} == web_trigger_android_ds && ${CNB_COMMIT:-} =~ ^[[:xdigit:]]{40}$ ]] || {
+  echo 'Only the manual PalmMuse/OpenPAL4DS dev release is allowed' >&2
   exit 1
 }
 : "${PAL4_ANDROID_DEPS:?Missing the CNB Android dependency image}"
@@ -11,6 +12,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 version=$(<launcher/versions/android.txt)
 code=$(<launcher/versions/android-code.txt)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $code =~ ^[1-9][0-9]*$ ]]
+python3 -B -m unittest discover -s tools/ci -p test_cnb_release.py
+python3 -B -m unittest discover -s launcher/ports/android/tests -p test_update_manifest.py
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/assets"
@@ -42,8 +45,5 @@ cp "$apk" "$work/$name.apk"
 python3 launcher/ports/android/write_update_manifest.py --android-ds --aapt "$aapt" \
   --apk "$work/$name.apk" --output "$work/check-only.json"
 
-out=build/cnb-apk
-mkdir -p "$out"
-file="$name-${CNB_COMMIT:0:8}-arm64-unsigned.apk"
-cp "$apk" "$out/$file"
-(cd "$out" && sha256sum "$file" | tee "$file.sha256")
+mkdir -p build/cnb-apk
+cp "$apk" build/cnb-apk/unsigned.apk

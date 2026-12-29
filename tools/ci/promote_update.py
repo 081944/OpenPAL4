@@ -41,7 +41,8 @@ def order(port, info):
 
 
 def validate(port, info):
-    if port not in PORTS or info.get("platform", port) != port:
+    # DS is validated for its own CNB publisher, never added to the public mirror CLI.
+    if port not in (*PORTS, "android-ds") or info.get("platform", port) != port:
         raise ValueError("Wrong update channel")
     v = port_version(info)
     n = order(port, info)
@@ -49,6 +50,7 @@ def validate(port, info):
     if isinstance(n, int):
         tag += f"-c{n}"
     files = {"android": f"OpenPAL4-Android-{v}-arm64-update.apk",
+             "android-ds": f"OpenPAL4-Android-DS-{v}-c{n}.apk",
              "switch": f"OpenPAL4-Switch-{v}.nro",
              "linux": "OpenPAL4-Linux-x86_64.tar.gz",
              "ios": f"OpenPAL4-{v}-{n}-iOS-arm64-unsigned.ipa",
@@ -57,7 +59,7 @@ def validate(port, info):
     if port == "windows":
         if info.get("platform") != port or not re.fullmatch(r"OpenPAL4-[A-Za-z0-9._-]+\.zip", info["file"]):
             raise ValueError("Invalid Windows package")
-    elif info["file"] != files[port] or (port in ("switch", "linux") and info.get("platform") != port):
+    elif info["file"] != files[port] or (port in ("switch", "linux", "android-ds") and info.get("platform") != port):
         raise ValueError("Unexpected package")
     if (info["tag"] != tag or type(info["size"]) is not int or not 0 < info["size"] <= (512 << 20)
             or not re.fullmatch("[0-9a-f]{64}", info["sha256"])):

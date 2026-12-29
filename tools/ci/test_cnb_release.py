@@ -161,5 +161,73 @@ class CNBTests(unittest.TestCase):
         self.open.assert_called_once()
 
 
+class DualScreenTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.client = cnb.AndroidDsClient("offline")
+        self.info = dict(INFO, platform="android-ds", versionName="0.2.0", versionCode=44,
+                         tag="android-ds-v0.2.0-c44", file="OpenPAL4-Android-DS-0.2.0-c44.apk")
+        self.index = self.root / "latest.json"
+        self.index.write_bytes(json.dumps(self.info).encode())
+        (self.root / self.info["file"]).write_bytes(PAYLOAD)
+
+    def test_separate_routes_and_channel(self):
+        self.assertEqual(self.client.remote, "https://cnb.cool/PalmMuse/OpenPAL4DS.git")
+        self.assertEqual(self.client.api_root, "https://api.cnb.cool/PalmMuse/OpenPAL4DS/-/")
+        self.assertEqual(self.client.public_root, "https://cnb.cool/PalmMuse/OpenPAL4DS/-/")
+        for client, channel in [(self.client, "android"), (cnb.Client("offline"), "android-ds")]:
+            with self.assertRaisesRegex(ValueError, "repository"):
+                cnb.publish_channel(client, channel, self.index, COMMIT)
+        for bad in [dict(platform="android"), dict(tag="android-v0.2.0-c44"),
+                    dict(file="OpenPAL4-Android-0.2.0-arm64-update.apk")]:
+            with self.assertRaises(ValueError):
+                cnb.manifest("android-ds", json.dumps(dict(self.info, **bad)).encode())
+
+    def test_bootstrap_and_advance_only_after_verified_download(self):
+        # Exercise real Git against an empty local bare repo, never CNB.
+        repo = self.root / "remote.git"
+        cnb.git(self.root, "init", "--bare", str(repo))
+        self.client.remote = str(repo)
+        self.client.api = Mock()
+        self.client.upload = Mock()
+        self.client.verify = Mock()
+        tag = dict(name=self.info["tag"], commit=dict(sha=COMMIT))
+        release = dict(tag_name=tag["name"], id="42", draft=False, prerelease=False, assets=[])
+        attachments = [self.index, self.root / self.info["file"]]
+        final = dict(release, assets=[dict(name=p.name, size=p.stat().st_size) for p in attachments])
+
+        def publish():
+            return cnb.publish_channel(self.client, "android-ds", self.index, COMMIT, [self.index], promote=True)
+
+        self.client.api.side_effect = [None, None, release, tag, final]
+        self.client.verify.side_effect = ValueError("bad download")
+        with self.assertRaisesRegex(ValueError, "bad download"):
+            publish()
+        self.assertEqual(cnb.git(repo, "for-each-ref", cnb.REF), b"")
+        self.assertEqual(self.client.api.call_args_list[2].args[1]["target_commitish"], COMMIT)
+        self.assertEqual(self.client.upload.call_count, 2)
+        self.client.verify.side_effect = None
+        self.client.api.side_effect = [tag, final, tag, final, tag]
+        publish()
+        self.assertEqual(cnb.git(repo, "ls-tree", "--name-only", cnb.REF), b"android-ds.json\n")
+        self.assertEqual(cnb.git(repo, "show", cnb.REF + ":android-ds.json"), self.index.read_bytes())
+        self.assertEqual(self.client.verify.call_args.args[0], "git/raw/updates/android-ds.json")
+        self.client.api.reset_mock()
+        self.index.write_text(json.dumps(dict(self.info, releaseNotes="changed")))
+        with self.assertRaisesRegex(ValueError, "same-version"):
+            publish()
+        self.client.api.assert_not_called()
+        newer = dict(self.info, versionCode=45, tag="android-ds-v0.2.0-c45",
+                     file="OpenPAL4-Android-DS-0.2.0-c45.apk")
+        data = json.dumps(newer).encode()
+        cnb._advance(self.client, "android-ds", data)
+        self.assertEqual(cnb.git(repo, "show", cnb.REF + ":android-ds.json"), data)
+        self.assertEqual(cnb.git(repo, "rev-list", "--count", cnb.REF).strip(), b"2")
+        with self.assertRaisesRegex(ValueError, "downgrade"):
+            cnb._advance(self.client, "android-ds", json.dumps(self.info).encode())
+
+
 if __name__ == "__main__":
     unittest.main()

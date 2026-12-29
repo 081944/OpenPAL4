@@ -44,6 +44,11 @@ def https(url):
 
 
 class Client:
+    api_root = API
+    public_root = PUBLIC
+    remote = REMOTE
+    dual = False
+
     def __init__(self, token):
         if not token or not re.fullmatch(r"[!-~]+", token):
             raise ValueError("Missing or invalid CNB_TOKEN")
@@ -85,7 +90,7 @@ class Client:
         if payload is not None:
             data = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        raw = self.request("POST" if confirm or data is not None else "GET", API + path,
+        raw = self.request("POST" if confirm or data is not None else "GET", self.api_root + path,
                            data=data, headers=headers, missing=missing)
         if raw is None or confirm:
             return None
@@ -98,19 +103,28 @@ class Client:
         prefix = f"releases/{release_id}/"
         signed = self.api(prefix + "asset-upload-url", {
             "asset_name": file.name, "size": size, "overwrite": False, "ttl": 0})
-        verify = urljoin(API, signed["verify_url"])
-        route = API + prefix + "asset-upload-confirmation/"
+        verify = urljoin(self.api_root, signed["verify_url"])
+        route = self.api_root + prefix + "asset-upload-confirmation/"
         if not verify.lower().startswith(route.lower()) or not re.fullmatch(
                 r"[^/]+/.+", urlsplit(verify[len(route):]).path):
             raise ValueError("Unexpected CNB upload confirmation URL")
         with file.open("rb") as data:
             self.request("PUT", signed["upload_url"], data=data,
                          headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"})
-        self.api(verify[len(API):], confirm=True)
+        self.api(verify[len(self.api_root):], confirm=True)
 
     def verify(self, path, expected):
-        if self.request("GET", PUBLIC + path, public_size=expected[0]) != expected:
+        if self.request("GET", self.public_root + path, public_size=expected[0]) != expected:
             raise ValueError("Anonymous CNB verification failed for " + path)
+
+
+class AndroidDsClient(Client):
+    # Keep the publisher's credentials and assets scoped to the dual-screen repo.
+    repo = "PalmMuse/OpenPAL4DS"
+    api_root = f"https://api.cnb.cool/{repo}/-/"
+    public_root = f"https://cnb.cool/{repo}/-/"
+    remote = f"https://cnb.cool/{repo}.git"
+    dual = True
 
 
 def check_tag(client, tag, commit, *, missing=False):
@@ -165,7 +179,7 @@ def _publish(client, tag, commit, files, name, body):
     if release is None:
         release = client.api("releases", {
             "tag_name": tag, "target_commitish": commit, "name": name or tag,
-            "body": body, "draft": False, "prerelease": False, "make_latest": "false"})
+            "body": body, "draft": False, "prerelease": False, "make_latest": "true" if client.dual else "false"})
     check_tag(client, tag, commit)
     existing = check_release(release, tag)
 
@@ -210,14 +224,14 @@ def manifest(channel, data):
     return info
 
 
-def git(directory, *args, token=None, data=None):
+def git(directory, *args, token=None, data=None, remote=REMOTE):
     # Do not inherit a workflow checkout's index, extraheaders, hooks or tracing.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")
            and k.upper() != "CNB_TOKEN"}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     if token:
         basic = base64.b64encode(("cnb:" + token).encode()).decode()
-        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"http.{REMOTE}.extraHeader",
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"http.{remote}.extraHeader",
                    GIT_CONFIG_VALUE_0="Authorization: Basic " + basic)
     result = subprocess.run(["git", "-c", "http.followRedirects=false", "-c", "credential.helper=",
                              "-c", "core.hooksPath=disabled-hooks", *args],
@@ -227,18 +241,22 @@ def git(directory, *args, token=None, data=None):
     return result.stdout
 
 
-def _advance(client, channel, data):
+def _advance(client, channel, data, *, check_only=False):
     info = manifest(channel, data)
     filename = channel + ".json"
     with tempfile.TemporaryDirectory(prefix="cnb-updates-") as directory:
         def run(*args, **kwargs):
-            return git(directory, *args, **kwargs).decode().strip()
+            return git(directory, *args, remote=client.remote, **kwargs).decode().strip()
 
         run("init", "--bare")
-        run("fetch", "--no-tags", "--depth=1", REMOTE, REF, token=client.token)
-        head = run("rev-parse", "FETCH_HEAD")
+        # The independent DS repository initially has no updates branch.
+        remote = client.remote
+        head = None
+        if not client.dual or run("ls-remote", remote, REF, token=client.token):
+            run("fetch", "--no-tags", "--depth=1", remote, REF, token=client.token)
+            head = run("rev-parse", "FETCH_HEAD")
         old = None
-        entry = run("ls-tree", head, "--", filename)
+        entry = head and run("ls-tree", head, "--", filename)
         if entry:
             if not entry.startswith("100644 blob ") or int(run("cat-file", "-s", head + ":" + filename)) > 4096:
                 raise ValueError("Invalid updates branch entry")
@@ -246,26 +264,31 @@ def _advance(client, channel, data):
             old = manifest(channel, old_data)
             if old != info and order(channel, old) >= order(channel, info):
                 raise ValueError("Refusing downgrade or same-version replacement")
+        if check_only:
+            return
         commit = head
         if old == info:
             data = old_data  # Same JSON with different indentation needs no commit.
         else:
-            run("read-tree", head)
+            run("read-tree", head or "--empty")
             blob = run("hash-object", "-w", "--stdin", data=data)
             run("update-index", "--add", "--cacheinfo", f"100644,{blob},{filename}")
             tree = run("write-tree")
             commit = run("-c", "user.name=OpenPAL4 CI", "-c", "user.email=ci@openpal4.invalid",
-                         "commit-tree", tree, "-p", head, "-m", info["tag"])
-            if run("ls-remote", REMOTE, REF, token=client.token) != head + "\t" + REF:
+                         "commit-tree", tree, *(["-p", head] if head else []), "-m", info["tag"])
+            expected = head + "\t" + REF if head else ""
+            if run("ls-remote", remote, REF, token=client.token) != expected:
                 raise RuntimeError("Concurrent CNB publication; retry")
-            run("push", "--no-follow-tags", REMOTE, commit + ":" + REF, token=client.token)
-        if run("ls-remote", REMOTE, REF, token=client.token) != commit + "\t" + REF:
+            run("push", "--no-follow-tags", remote, commit + ":" + REF, token=client.token)
+        if run("ls-remote", remote, REF, token=client.token) != commit + "\t" + REF:
             raise RuntimeError("Unexpected updates head; verify before retry")
     client.verify("git/raw/updates/" + filename, (len(data), hashlib.sha256(data).hexdigest()))
 
 
 def publish_channel(client, channel, index, commit, assets=(), *, promote=False, name=None, body=None):
     """Verify the manifest package plus explicit attachments before any branch write."""
+    if client.dual != (channel == "android-ds"):
+        raise ValueError("Wrong CNB repository for this channel")
     index = Path(index)
     with index.open("rb") as stream:
         data = stream.read(4097)
@@ -278,6 +301,9 @@ def publish_channel(client, channel, index, commit, assets=(), *, promote=False,
         raise ValueError("Local package differs from OTA manifest")
     if "latest.json" in files and files["latest.json"][1] != (len(data), hashlib.sha256(data).hexdigest()):
         raise ValueError("Release latest.json differs from OTA manifest")
+    if client.dual and promote:
+        # Reject a stale build before creating a Release. Check again before push.
+        _advance(client, channel, data, check_only=True)
     release = _publish(client, info["tag"], commit, files, name,
                        info.get("releaseNotes", "") if body is None else body)
     if promote:
@@ -289,7 +315,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     kind = parser.add_mutually_exclusive_group(required=True)
     kind.add_argument("--tag")
-    kind.add_argument("--channel", choices=PORTS)
+    kind.add_argument("--channel", choices=(*PORTS, "android-ds"))
     parser.add_argument("--index", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--asset", action="append", type=Path, default=[])
@@ -299,7 +325,8 @@ def main():
     args = parser.parse_args()
     if bool(args.channel) != bool(args.index) or (args.promote and not args.channel):
         parser.error("--index must accompany --channel; --promote requires both")
-    client = Client(os.environ.get("CNB_TOKEN"))
+    client_type = AndroidDsClient if args.channel == "android-ds" else Client
+    client = client_type(os.environ.get("CNB_TOKEN"))
     body = args.body_file.read_text(encoding="utf-8") if args.body_file else None
     if args.channel:
         release = publish_channel(client, args.channel, args.index, args.commit, args.asset,

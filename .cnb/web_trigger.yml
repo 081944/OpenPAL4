@@ -1,6 +1,8 @@
 branch:
   - reg: ^dev$
     buttons:
-      - name: 构建安卓双屏 Release
-        description: 编译 ARM64 正式版候选包，未签名 APK 和 SHA-256 在提交附件中保留 14 天。
+      - name: 发布安卓双屏正式版
+        description: 构建并签名 ARM64 APK，创建公开 Release，校验下载后更新游戏内双屏清单。
         event: web_trigger_android_ds
+        permissions:
+          roles: [master]

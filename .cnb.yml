@@ -1,6 +1,9 @@
 dev:
   web_trigger_android_ds:
     - name: Android DS · ARM64
+      lock:
+        key: openpal4-android-ds-release
+        expires: 7200
       runner:
         cpus: 8
       env:
@@ -17,12 +20,13 @@ dev:
         - name: 构建并校验双屏 publicRelease
           timeout: 90m
           script: bash .cnb/android-ds.sh
-        - name: 上传 APK 和 SHA-256 到当前提交
-          image: cnbcool/attachments:latest
-          settings:
-            type: UPLOAD
-            commit: ${CNB_COMMIT}
-            ttl: 14
-            attachments:
-              - "build/cnb-apk/*.apk"
-              - "build/cnb-apk/*.sha256"
+        - name: 用原双屏证书签名并生成更新清单
+          imports:
+            - https://cnb.cool/PalmMuse/OpenPAL4DS-Secrets/-/blob/main/android-ds.yml
+          script: bash .cnb/sign-android-ds.sh
+        - name: 发布到 CNB 并校验双屏在线更新
+          timeout: 15m
+          script: |
+            python3 tools/ci/cnb_release.py --channel android-ds --commit "$CNB_COMMIT" \
+              --index build/cnb-apk/latest.json --asset build/cnb-apk/latest.json \
+              --asset build/cnb-apk/SHA256SUMS.txt --promote
