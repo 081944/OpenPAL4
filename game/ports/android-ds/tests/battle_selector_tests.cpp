@@ -49,6 +49,19 @@ void CheckTabs(std::string_view layout, BattleHud::Mode mode,
 }
 
 int main() {
+    using pal4::sdl_game::BattleViewport;
+    using pal4::sdl_game::FittedBattleWidth;
+    constexpr BattleViewport thor{FittedBattleWidth(1240,1080),1080};
+    static_assert(thor.PageHeight()==930 && thor.VictoryOffset()==75);
+    static_assert(BattleViewport{FittedBattleWidth(827,720),720}.VictoryOffset()==51);
+    static_assert(BattleViewport{FittedBattleWidth(1280,960),960}.VictoryOffset()==0);
+    static_assert(BattleViewport{FittedBattleWidth(1920,1080),1080}.VictoryOffset()==0);
+    static_assert(FittedBattleWidth(1280,960)==1280);
+    static_assert(FittedBattleWidth(1240,1080)==1240);
+    static_assert(FittedBattleWidth(827,720)==824);
+    static_assert(FittedBattleWidth(1920,1080)==1440);
+    static_assert(FittedBattleWidth(0,720)==0);
+    static_assert(FittedBattleWidth(1280,0)==0);
     CheckTabs("CombatMagicSelectWindow", BattleHud::magic,
               {"BtnWater", "BtnFire", "BtnThunder", "BtnAir", "BtnEarth"});
     CheckTabs("CombatPropertySelectWindow", BattleHud::item,

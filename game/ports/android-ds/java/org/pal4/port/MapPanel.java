@@ -43,6 +43,9 @@ final class MapPanel extends View {
     private final ArrayList<Symbol> symbols = new ArrayList<>();
     int mapVersion;
     private int x = -1, y = -1, leader = -1, actions, pressed = -1;
+    // A confirmed tap keeps its gold frame until the game answers with a menu
+    // or a new field frame. This is separate from the finger still being down.
+    private int openingTab = -1;
     private float rotation, zoom = 1, panX, panY, startX, startY, lastX, lastY;
     private boolean follow = true, world, menu, dragging;
     // 1280 x 960 is the minimum canvas. Keep one scale for sprites, gestures and hit tests.
@@ -102,6 +105,7 @@ final class MapPanel extends View {
     }
 
     void setBattleVisible(boolean active) {
+        if (active) pressed = openingTab = -1;
         setVisibility(active ? INVISIBLE : VISIBLE);
         // Only a visible world map or full-screen menu covers the floating tools.
         // update() can skip an unchanged map on the first frame after battle.
@@ -112,10 +116,11 @@ final class MapPanel extends View {
                 int version, int width, int height, int[] pixels, int[] markers, int mask, int nextSpeed) {
         boolean changed = !title.equals(next) || (version == 0) != (mapVersion == 0) ||
             (map != null && (map.getWidth() != width || map.getHeight() != height));
-        if (!changed && !menu && actions == mask && mapVersion == version && x == px && y == py &&
+        if (openingTab < 0 && !changed && !menu && actions == mask && mapVersion == version && x == px && y == py &&
             rotation == angle && leader == nextLeader && speed == nextSpeed) return;
         if (menu) { endTouch(); ui = null; }
         menu = false;
+        openingTab = -1;
         actions = mask;
         speed = nextSpeed;
         if (changed) {
@@ -140,11 +145,13 @@ final class MapPanel extends View {
         invalidate();
     }
 
+    boolean openingMenu() { return openingTab >= 0; }
+
     void showUi(int width, int height, ByteBuffer rgba) {
         menuVisibility.accept(true);
         menu = true;
         world = false;
-        pressed = -1;
+        pressed = openingTab = -1;
         if (ui == null || ui.getWidth()!=width || ui.getHeight()!=height) {
             endTouch();
             ui = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -388,13 +395,14 @@ final class MapPanel extends View {
         // Match sysToolBar.rml's 97 x 76 slots and transparent 16px sprite padding.
         for (int i = 0; i < TABS.length; i++) {
             boolean active = available(i+1);
-            Bitmap icon = art.tabs[i][!active ? 2 : pressed == i+1 ? 1 : 0];
+            boolean selected = openingTab == i+1 || (pressed == i+1 && !dragging);
+            Bitmap icon = art.tabs[i][!active ? 2 : selected ? 1 : 0];
             float padX = 16f * 97 / (i == 0 ? 99 : i == 4 ? 106 : 97);
             float padY = 16f * 76 / (i == 3 || i == 6 ? 71 : 76);
             if (icon != null)
                 draw(c, icon, tabLeft(i)-padX*1.6f, (524-padY)*1.6f, (97+2*padX)*1.6f, (76+2*padY)*1.6f);
             else text(c, TABS[i], tabLeft(i)+48*1.6f, 900, 42,
-                active ? 0xff19365b : 0xff8a9199, 0xffe6f4ff);
+                !active ? 0xff8a9199 : selected ? 0xffac5919 : 0xff19365b, 0xffe6f4ff);
         }
         c.translate(extraX,0);
         sprite(c, "biaoti0/1youxia", 1140, 787, 145, 176);
@@ -542,6 +550,7 @@ final class MapPanel extends View {
             forward(e);
             return true;
         }
+        if (openingTab >= 0) return true;
         float px = e.getX() / scale, py = e.getY() / scale;
         if (!world && map != null) pinch.onTouchEvent(e);
         switch (e.getActionMasked()) {
@@ -575,6 +584,7 @@ final class MapPanel extends View {
                     follow = !follow;
                     if (!follow) zoom = fit();
                 } else if (available(action)) {
+                    if (action <= TABS.length) openingTab = action;
                     SecondaryScreen.nativeAction(action);
                 }
                 performClick();

@@ -123,6 +123,7 @@ std::atomic<bool> enabled{false};
 std::atomic<unsigned> displayGeneration{0};
 unsigned frameGeneration{}; // SDL thread only
 std::atomic<int> action{0};
+constexpr bool IsMenuTab(int value) { return value >= 1 && value <= 7; }
 // The stick temporarily changes the actor's mode when walking or turning.
 // Keep the selected maximum separate so the next tap advances the right mode.
 std::atomic<int> movementMode{2};
@@ -262,6 +263,11 @@ bool BeginSecondaryMenu(vulkan::SdlPlayerPlatform& platform, const std::function
     return platform.BeginSecondaryMenu(size,prepare,std::move(deliver),routed);
 }
 
+BattleViewport SecondaryBattleViewport() noexcept {
+    int w{},h{};
+    if(!SecondaryActive() || !panelSize.Read(w,h))return {};
+    return {FittedBattleWidth(w,h),h};
+}
 bool SecondaryCombatVisible() noexcept { return SecondaryActive() && battleVisible; }
 
 static void ProcessBattleTap(vulkan::RmlCombatFactory* factory) {
@@ -310,6 +316,13 @@ void PublishSecondaryScreen(const portable::ChapterHost* host, unsigned actions,
     static bool previous;
     static std::weak_ptr<const UiFrame> sent;
     const auto state = host && host->application_states ? host->application_states->CurrentStateId() : 0u;
+    // Field permissions are sampled before the scene HUD is restored. Keep the
+    // last menu frame until the next sample, even if it legitimately allows nothing.
+    if (previous && !menu && state == 1) {
+        previous = false;
+        next = {};
+        return;
+    }
     if (battleVisible==(state==3) && menu == previous && (latestUi ? latestUi == sent.lock() : now < next)) return;
     previous = menu;
     sent = latestUi;
@@ -322,11 +335,7 @@ void PublishSecondaryScreen(const portable::ChapterHost* host, unsigned actions,
         if(!latestUi && state==3 && factory){
             auto& hud=frame->battle.emplace();
             if(!factory->ReadBattleHud(hud))frame->battle.reset();
-            else {
-                int w{}, h{};
-                panelSize.Read(w,h);
-                factory->CaptureBattleWindow(hud,4*std::min(w/4,h/3));
-            }
+            else factory->CaptureBattleWindow(hud);
         }
         battleVisible=frame->battle.has_value();
         if (latestUi || battleVisible) {
@@ -335,7 +344,8 @@ void PublishSecondaryScreen(const portable::ChapterHost* host, unsigned actions,
                 if(frame->battle) {
                     const auto& b=*frame->battle;
                     if(lastBattle && lastBattle->battle==frame->battle)return;
-                    const bool windowChanged=b.mode>=BattleHud::magic && b.window && (!lastBattle || lastBattle->battle->window!=b.window);
+                    // A fresh animation frame must not invalidate an in-progress ending tap.
+                    const bool windowChanged=b.mode>=BattleHud::magic && b.mode<=BattleHud::item && b.window && (!lastBattle || lastBattle->battle->window!=b.window);
                     lastBattle=frame;
                     if(b.mode!=battleMode || b.active!=battleOwner || windowChanged){
                         battleMode=b.mode;
@@ -375,7 +385,9 @@ void PublishSecondaryScreen(const portable::ChapterHost* host, unsigned actions,
         lastBattle.reset();
         battleMode=-1;
         battleTap={};
-        if (enabled.load()) pending = std::move(frame);
+        // An older field snapshot cannot acknowledge a tab the SDL thread
+        // has not consumed yet. If opening is refused, its next map frame can.
+        if (enabled.load() && !IsMenuTab(action.load())) pending = std::move(frame);
     } catch (const std::exception& e) {
         std::lock_guard lock(guard);
         if (displayGeneration.load() != frameGeneration) return;
@@ -402,7 +414,11 @@ extern "C" JNIEXPORT jint JNICALL Java_org_pal4_port_SecondaryScreen_nativeEnabl
 
 extern "C" JNIEXPORT void JNICALL Java_org_pal4_port_SecondaryScreen_nativeAction(
     JNIEnv*, jclass, jint value) {
-    if (enabled.load() && value >= 1 && value <= 11) action.store(value);
+    if (value < 1 || value > 11) return;
+    std::lock_guard lock(guard);
+    if (!enabled.load()) return;
+    if (IsMenuTab(value) && pending && !pending->ui && !pending->battle) pending.reset();
+    action.store(value);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_pal4_port_BattlePanel_nativeTap(

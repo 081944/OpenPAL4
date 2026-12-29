@@ -11,6 +11,7 @@
 namespace pal4::rmlui::detail {
 namespace {
 class StateImage final:public Rml::Element {
+    static constexpr const char* names[]{"src-normal","src-hover","src-pressed","src-disabled"};
     std::array<OriginalImagePixels,4> frames_;
     StateImageTransition transition_;
     std::array<float,4> rendered_{-1,-1,-1,-1};
@@ -28,7 +29,6 @@ class StateImage final:public Rml::Element {
         return owner->IsPseudoClassSet("hover")||owner->IsPseudoClassSet("focus")?1:0;
     }
     void Load(){
-        const char* names[]{"src-normal","src-hover","src-pressed","src-disabled"};
         const auto* doc=GetOwnerDocument();if(!doc)throw std::runtime_error("state image has no document");
         // The packer groups an icon's four frames on one page. Keep that page
         // only during extraction; transitions blend the four CPU buffers.
@@ -57,20 +57,21 @@ class StateImage final:public Rml::Element {
             if(i&&(image->width!=frames_[0].width||image->height!=frames_[0].height))throw std::runtime_error("state image frame size mismatch");
             frames_[i]=std::move(*image);
         }
-        duration_=GetAttribute<float>("duration",.15f);
-        if(!std::isfinite(duration_)||duration_<0||duration_>2)throw std::runtime_error("invalid state image duration");
-        loaded_=true;
     }
-public:
-    explicit StateImage(const Rml::String& tag):Rml::Element(tag){}
-    void OnUpdate()override{
-        Rml::Element::OnUpdate();const double now=Rml::GetSystemInterface()->GetElapsedTime();
-        transition_.Target(State(),now,duration_);
-        const auto w=transition_.Weights(now,duration_);
-        if(std::any_of(w.begin(),w.end(),[](float v){return v>0&&v<1;}))if(auto* c=GetContext())c->RequestNextUpdate(0);
-    }
-    void OnRender()override{
-        if(!loaded_)Load();auto* manager=GetRenderManager();if(!manager)return;
+    Rml::Texture CurrentTexture(Rml::RenderManager* manager){
+        if(!loaded_){
+            duration_=GetAttribute<float>("duration",.15f);
+            if(!std::isfinite(duration_)||duration_<0||duration_>2)throw std::runtime_error("invalid state image duration");
+            if(duration_>0)Load();
+            loaded_=true;
+        }
+        if(duration_==0){
+            // Instant buttons only need the current frame. The render manager
+            // keeps file textures across document closes and reopens.
+            const auto member=GetAttribute<Rml::String>(names[State()],"");
+            if(member.empty()||!GetOwnerDocument())throw std::runtime_error("state image missing frame");
+            return manager->LoadTexture(member,GetOwnerDocument()->GetSourceURL());
+        }
         const auto weights=transition_.Weights(Rml::GetSystemInterface()->GetElapsedTime(),duration_);
         if(weights!=rendered_||!texture_){
             // Only the 150ms transition performs byte blending/upload. Steady
@@ -83,13 +84,26 @@ public:
             texture_=manager->MakeCallbackTexture([pixels=std::move(mixed),size](const Rml::CallbackTextureInterface& target){return target.GenerateTexture(pixels,size);});
             rendered_=weights;
         }
+        return texture_;
+    }
+public:
+    explicit StateImage(const Rml::String& tag):Rml::Element(tag){}
+    void OnUpdate()override{
+        Rml::Element::OnUpdate();const double now=Rml::GetSystemInterface()->GetElapsedTime();
+        transition_.Target(State(),now,duration_);
+        const auto w=transition_.Weights(now,duration_);
+        if(std::any_of(w.begin(),w.end(),[](float v){return v>0&&v<1;}))if(auto* c=GetContext())c->RequestNextUpdate(0);
+    }
+    void OnRender()override{
+        auto* manager=GetRenderManager();if(!manager)return;
+        const auto image=CurrentTexture(manager);
         const auto size=GetBox().GetSize(Rml::BoxArea::Content);
         const auto& computed=GetComputedValues();const auto colour=computed.image_color().ToPremultiplied(computed.opacity());
         if(!geometry_||size!=geometry_size_||colour!=geometry_colour_){
             Rml::Mesh mesh;Rml::MeshUtilities::GenerateQuad(mesh,{},size,colour,{0,0},{1,1});
             geometry_=manager->MakeGeometry(std::move(mesh));geometry_size_=size;geometry_colour_=colour;
         }
-        geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content),texture_);
+        geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content),image);
     }
 };
 }

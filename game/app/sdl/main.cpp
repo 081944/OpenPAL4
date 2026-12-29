@@ -1701,6 +1701,11 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 // encounter a secondary active-Combat teardown failure.
                 try {
                 if(started && !rmlSystem && h.application_states && h.game_services){
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+                    // Build the shared menu world during chapter startup, before the first tab tap.
+                    if(SecondaryActive() && !systemBackground)
+                        systemBackground=std::make_unique<pal4::vulkan::VulkanSystemBackground>(h,*backend);
+#endif
                     auto views=CreateRmlChapterSystemPresentation(h,vulkanPlatform->UiContext(),uiAssets,uiReader,rmlViews,
                         [&](std::span<const std::uint8_t> pixels){vulkanPlatform->DrawSceneBackground(pixels);},
                         SceneRecoveryActions{

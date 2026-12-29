@@ -34,7 +34,10 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
             if (panel == null) return;
             try {
                 if (nativePoll(panel.mapVersion, panel.getWidth(), panel.getHeight())) {
-                    ui.postDelayed(this, 32);
+                    // Pick up the first menu frame before the next draw, then
+                    // return to the normal map/menu polling cadence.
+                    if (panel.openingMenu()) panel.postOnAnimation(this);
+                    else ui.postDelayed(this, 32);
                     return;
                 }
             } catch (RuntimeException error) {
@@ -67,6 +70,7 @@ final class SecondaryScreen implements DisplayManager.DisplayListener {
 
     private void close() {
         ui.removeCallbacks(poll);
+        if (panel != null) panel.removeCallbacks(poll);
         if (window == null) return;
         movementMode = nativeEnable(false, movementMode);
         display.setHost(game, null);

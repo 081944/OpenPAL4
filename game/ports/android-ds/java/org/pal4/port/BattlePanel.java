@@ -14,8 +14,8 @@ import java.util.concurrent.Executors;
 // Drawing and touch share a minimum 1200 x 900 canvas. Only local browsing
 // lives here. The SDL thread owns availability, selection, costs and execution.
 final class BattlePanel extends View {
-    private static final int WAIT=0, COMMAND=1, MAGIC=2, STUNT=3, ITEM=4, TARGET=5;
-    private static final int ACTION=1, POINTER=2, SCROLL=3, SELECT=4, SWAP=5, BACK=6, HIGHLIGHT=7, PRESS=8, CANCEL=9;
+    private static final int WAIT=0, COMMAND=1, MAGIC=2, STUNT=3, ITEM=4, TARGET=5, ENDING=6;
+    private static final int ACTION=1, POINTER=2, SCROLL=3, SELECT=4, SWAP=5, BACK=6, HIGHLIGHT=7, PRESS=8, CANCEL=9, ADVANCE=10;
     private static final float COMMAND_SCALE=.90f;
     private static final int GOLD=0xffffeb9c, WHITE=0xffe7fbff, INK=0xff132e4a;
     private static final String[] NAMES={"云天河","韩菱纱","柳梦璃","慕容紫英"};
@@ -27,11 +27,12 @@ final class BattlePanel extends View {
     static final class Actor {
         final int token,role,hp,maxHp,rage,mp,maxMp,progress;
         final boolean reserve,eligible,canSwap,dead;
-        final String icon,name,detail,shortInfo;
+        final String icon,name,detail,shortInfo,health;
         Actor(int[] v,int n,String id,String desc) {
             token=v[n]; role=v[n+1]; hp=v[n+2]; maxHp=v[n+3]; rage=v[n+4];
             mp=v[n+5]; maxMp=v[n+6]; progress=v[n+7];
             reserve=v[n+8]!=0; eligible=v[n+9]!=0; canSwap=v[n+10]!=0; dead=v[n+11]!=0;
+            health="血量 "+Math.max(0,hp)+"/"+(maxHp>0?Integer.toString(maxHp):"—");
             if(role>=0 && role<4) {
                 name=NAMES[role]; icon=BattleArt.ICONS[role];
                 shortInfo="精 "+hp; detail=shortInfo+" / "+maxHp;
@@ -196,6 +197,10 @@ final class BattlePanel extends View {
             pressing=false;touchTicket=-1;break;
         case MotionEvent.ACTION_UP:
             if(f.ticket!=touchTicket || f.tab!=touchTab)break;
+            if(f.mode==ENDING){
+                if(Math.hypot(x-xDown,y-yDown)<90)send(ADVANCE,0,0);
+                break;
+            }
             if(pressing){
                 pressing=false;
                 if(commands.contains(x,y) && Math.hypot(x-xDown,y-yDown)<90)commandPoint(ACTION,x,y);
@@ -349,7 +354,8 @@ final class BattlePanel extends View {
             }
             art(c,"head/"+enemy.icon,299,755,119,119);
             text(c,enemy.name,482,850,49,GOLD,179,INK);
-            text(c,enemy.detail,830+extraX/2,850,40,WHITE,500+extraX,INK);
+            text(c,enemy.detail,830+extraX/2,827,32,WHITE,500+extraX,INK);
+            text(c,enemy.health,830+extraX/2,869,36,GOLD,500+extraX,INK);
         }else if(!main){
             String hint=f.current==null?"":f.current.name+"　";
             if(f.mode==MAGIC && f.current!=null)hint+="神 "+f.current.mp+" / "+f.current.maxMp;
@@ -412,7 +418,10 @@ final class BattlePanel extends View {
                 566*COMMAND_SCALE,height*COMMAND_SCALE,()->send(SELECT,0,a.token));
             int color=selected?0xff542b0f:INK;
             text(c,a.name,739,y+height/2f,41,color,189,0);
-            text(c,a.shortInfo,973,y+height/2f,32,color,263,0);
+            if(a.role<0){
+                text(c,a.shortInfo,973,y+height/2f-18,29,color,263,0);
+                text(c,a.health,973,y+height/2f+18,31,color,263,0);
+            }else text(c,a.shortInfo,973,y+height/2f,32,color,263,0);
             if(selected)detail(c,a.detail);
         }
         if(count>3){
@@ -431,6 +440,16 @@ final class BattlePanel extends View {
         float fill=Math.max(1+extraX/1200,1+extraY/900);
         image(c,bg,600+extraX/2-600*fill,450+extraY/2-450*fill,1200*fill,900*fill);
         c.drawColor(0x52061831);
+        if(f.mode==ENDING){
+            c.restore();
+            // The native frame includes the full lower height and the centered victory overlay.
+            if(window!=null){
+                float fit=Math.min((float)getWidth()/window.getWidth(),(float)getHeight()/window.getHeight());
+                float w=window.getWidth()*fit,h=window.getHeight()*fit;
+                image(c,window,(getWidth()-w)/2,0,w,h);
+            }
+            return;
+        }
         gradient(c,edge,0,0,500,900+extraY);
         gradient(c,top,0,0,1200+extraX,154);
         art(c,"duihuakuang0/guai",19,34,61,70);

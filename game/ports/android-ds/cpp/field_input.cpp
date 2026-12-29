@@ -5,6 +5,7 @@
 #include "ui/game/minimap.h"
 #include "ui/rmlui/rmlui_player_views.h"
 #include "ui/rmlui/rmlui_system.h"
+#include "ui/rmlui/views/viewport.h"
 #include <RmlUi/Core.h>
 #include <SDL.h>
 #include <algorithm>
@@ -40,6 +41,39 @@ void RouteSecondaryFieldHud(Rml::Context& context) {
         // MinimapCanvas submits textured quads directly, ignoring inherited opacity.
         if (auto* canvas = doc->QuerySelector("minimap-canvas"))
             overrideStyle(*canvas, "visibility", "hidden");
+    }
+}
+
+// Match MapPanel's bottom edge and tab spacing. The menu takes over a
+// button that is already pressed, so do not fade in from its idle frame.
+void LayoutSecondaryToolbar(Rml::Context& context, int width, int height) {
+    for (int i = 0; i < context.GetNumDocuments(); ++i) {
+        auto* doc = context.GetDocument(i);
+        if (!std::string_view(doc->GetSourceURL()).ends_with("/layouts/sysToolBar.rml")) continue;
+        const float extra = std::max(0.f, width / rmlui::UiViewport(width,height).Scale() - 800.f);
+        constexpr auto key = "data-pal4-toolbar-extra";
+        if (doc->GetAttribute<float>(key,-1.f) == extra) continue;
+        doc->SetAttribute(key,extra);
+        if (auto* layer = doc->QuerySelector(".source-layer")) {
+            layer->SetProperty("top","auto");
+            layer->SetProperty("bottom","0");
+            layer->SetProperty("margin-top","0");
+            layer->SetProperty("left","0");
+            layer->SetProperty("margin-left","0");
+            layer->SetProperty("width","100%");
+        }
+        if (auto* base = doc->QuerySelector("[data-name=xiaanniu]")) {
+            base->SetProperty("top","auto");
+            base->SetProperty("bottom","0");
+            base->SetProperty("height","600dp");
+        }
+        Rml::ElementList tabs;
+        doc->QuerySelectorAll(tabs,".toolbar-icon");
+        for (std::size_t j = 0; j < tabs.size(); ++j) {
+            tabs[j]->SetProperty("margin-left",std::to_string(extra*j/tabs.size())+"dp");
+            if (auto* image = tabs[j]->QuerySelector("pal4-state-image"))
+                image->SetAttribute("duration",0.f);
+        }
     }
 }
 

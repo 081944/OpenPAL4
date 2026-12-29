@@ -156,8 +156,12 @@ struct RmlCombatFactory::Impl {
              selectors(owner.vulkan.UiContext(),owner.assets,owner.reader,pages,database,combat,*host.inventory),
              quickView(rmlui::CreateControlPageView(owner.vulkan.UiContext(),owner.assets,owner.reader,
                  "quickCombat",{},rmlui::RootSizing::source_maximum)),
-             hints(activities.Manager(),[&owner](unsigned slot){
-                 return rmlui::CreateControlPageView(owner.vulkan.UiContext(),owner.assets,owner.reader,
+             hints(activities.Manager(),[this](unsigned slot){
+                 auto* context=&factory.vulkan.UiContext();
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+                 if(slot>=2u)context=&pages.EndingContext();
+#endif
+                 return rmlui::CreateControlPageView(*context,factory.assets,factory.reader,
                      slot==1u?"Combathint2Window":"CombathintWindow");
              }),
              choice(owner.vulkan.UiContext(),owner.assets,owner.reader,
@@ -324,7 +328,12 @@ struct RmlCombatFactory::Impl {
             hooks=std::make_unique<ChapterCombatRenderHooksOwner>(system,backend,camera,*effects,geometry,
                 CombatRenderUiServices{runtime,[this]{update->RenderUi();},
                     [this]{return ending && ending->ConsoleVisualsBound();},
-                    [this]{if(ending)ending->RenderConsole();}},random,router);
+                    [this]{
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+                        if(pages.SecondaryEnding())return;
+#endif
+                        if(ending)ending->RenderConsole();
+                    }},random,router);
             frame=std::make_unique<ChapterCombatFrameAssembly>(host,system,backend,camera,effects->Playback(),
                 *hooks,update->SceneUpdateHost(),*catalog,arenaToken,cameraToken,frameMatrix);
             return ChapterCombatPlatformInputs{host,*host.application_states,system,frame->Render(),*hooks,*scene,
@@ -367,8 +376,18 @@ struct RmlCombatFactory::Impl {
                         hints.SetFlag(token,static_cast<std::uint8_t>(flag));
                     },
                     [this](auto token,auto text,float x,float y,float seconds){hints.ShowLevelUp(token,text,x,y,seconds);}};
-                auto overlay=rmlui::CreateDrawOverlayView(factory.vulkan.UiContext(),factory.assets,factory.reader,
-                    [this](const auto& submit){factory.vulkan.UiFrames().Draw(submit);});
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+                auto& overlayContext=pages.EndingContext();
+#else
+                auto& overlayContext=factory.vulkan.UiContext();
+#endif
+                auto overlay=rmlui::CreateDrawOverlayView(overlayContext,factory.assets,factory.reader,
+                    [this](const auto& submit){
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+                        if(SelectedRenderTarget(factory.vulkan.Backend().device())){submit();return;}
+#endif
+                        factory.vulkan.UiFrames().Draw(submit);
+                    });
                 ending=std::make_unique<RmlCombatLiveEnding>(RmlCombatLiveEndingInputs{
                     host,runtime,pages,activities,factory.reader,std::move(windowHints),std::move(levelHints),std::move(overlay),
                     platform,live,*end,system,stats,skills,formulas,database,router,*hooks});

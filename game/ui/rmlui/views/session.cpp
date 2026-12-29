@@ -32,6 +32,14 @@ std::string EscapeText(std::string_view value) {
 Session::Session(Rml::Context& context,std::string asset_root) : context_(context),asset_root_(std::move(asset_root)) {
     if(asset_root_.empty())return;
     if(asset_root_.back()!='/')asset_root_+='/';
+#ifndef PAL4_ANDROID_DUAL_SCREEN
+    EnsureSequences();
+#endif
+}
+// Most lower-screen menu pages use only static sprites. Load the animation
+// catalog on first use, including sequences assigned after a document opens.
+void Session::EnsureSequences() const {
+    if(sequences_loaded_ || asset_root_.empty())return;
     auto read=[&](const std::string& name) {
         std::string data;
         if(!Rml::GetFileInterface()->LoadFile(asset_root_+name,data))throw std::runtime_error("missing generated UI resource: "+name);
@@ -52,6 +60,7 @@ Session::Session(Rml::Context& context,std::string asset_root) : context_(contex
         if(definition.name!=name)throw std::runtime_error("UI sequence catalog name mismatch");
         sequences_[name]=std::make_shared<portable::UiSequencePlayback>(std::move(definition));
     });
+    sequences_loaded_=true;
 }
 Session::~Session() { CloseAll(); }
 std::shared_ptr<const portable::SourceFontMetrics> Session::SourceMetrics(std::string_view name,int size)const{
@@ -282,6 +291,7 @@ void Session::AdvanceTime(float seconds) {
     };
     const auto sequence=[&](Rml::Element& element,const char* attribute)->portable::UiSequencePlayback*{
         const auto name=element.GetAttribute<Rml::String>(attribute,"");if(name.empty())return nullptr;
+        EnsureSequences();
         const auto found=sequences_.find(name);
         if(found==sequences_.end())throw std::runtime_error("missing UI sequence: "+name);
         return found->second.get();
@@ -302,6 +312,7 @@ const portable::UiSequenceFrame* Session::HoverSequenceFrame(std::string_view pa
     const auto* element=pages_.at(std::string(page)).controls.at(std::string(control));
     const auto name=element->GetAttribute<Rml::String>("data-hover-sequence","");
     if(name.empty())return nullptr;
+    EnsureSequences();
     const auto& sequence=*sequences_.at(name);
     return &sequence.Definition().frames.at(sequence.FrameIndex());
 }

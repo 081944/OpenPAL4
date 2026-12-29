@@ -1,6 +1,6 @@
 #include "rmlui_combat_pages.h"
 #ifdef PAL4_ANDROID_DUAL_SCREEN
-#include "ports/android-ds/cpp/secondary_combat.h"
+#include "ports/android-ds/cpp/battle_ending.h"
 #endif
 #include "ui/rmlui/views/control_page_view.h"
 #include "core/combat/combat_command_selection.h"
@@ -18,7 +18,14 @@ std::size_t RmlCombatPages::Index(Page page) {
 RmlCombatPages::RmlCombatPages(Rml::Context& context,const std::string& assets,portable::UiReader reader) {
     constexpr const char* layouts[]{"CombatMainWindow","CombatActionConsoleWindow","CombatRoleState","CombatEndingWindow"};
     for(std::size_t i=0;i<pages_.size();++i){
-        pages_[i]=rmlui::CreateControlPageView(context,assets,reader,layouts[i]);
+        auto* target=&context;
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+        if(i==Index(Page::ending)){
+            ending_=std::make_unique<BattleEnding>(context);
+            target=&EndingContext();
+        }
+#endif
+        pages_[i]=rmlui::CreateControlPageView(*target,assets,reader,layouts[i]);
         pages_[i]->BindInput([this,i](const portable::ControlPointerEvent& event){
             if(!inputs_[i])throw std::logic_error("Combat page input owner is not bound");
             inputs_[i](event);
@@ -52,6 +59,10 @@ void RmlCombatPages::BindAction(portable::CombatCommandSelection& commands,
 portable::ControlPageView& RmlCombatPages::View(Page page){return *pages_[Index(page)];}
 std::shared_ptr<portable::ControlPageView> RmlCombatPages::RetainView(Page page){return pages_[Index(page)];}
 #ifdef PAL4_ANDROID_DUAL_SCREEN
+Rml::Context& RmlCombatPages::EndingContext(){return ending_->Context();}
+bool RmlCombatPages::SecondaryEnding() const{
+    return pages_[Index(Page::ending)]->Presented() && SecondaryBattleViewport().width>0;
+}
 void RmlCombatPages::SecondaryAction(const portable::ControlPointerEvent& event){
     const auto index=Index(Page::action);
     if(!modal_ && pages_[index]->Presented() && inputs_[index])inputs_[index](event);
@@ -59,6 +70,9 @@ void RmlCombatPages::SecondaryAction(const portable::ControlPointerEvent& event)
 #endif
 void RmlCombatPages::SetVisible(Page page,bool visible){
     const auto i=Index(page);if(visible && !inputs_[i])throw std::logic_error("Combat page requires a real input owner");
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+    if(page==Page::ending && visible)EndingContext();
+#endif
     if(page==Page::main && !visible && monsterInfoRecord_){
         pages_[i]->SetVisible("PanelMonsterInfo",false);
         monsterInfoRecord_.reset();
@@ -101,14 +115,22 @@ void RmlCombatPages::SetModal(std::shared_ptr<portable::ControlPageView> modal){
     if(modal_)modal_->BindControlFeedback(feedback_);
 }
 void RmlCombatPages::Draw(float elapsed){
-    // All pages share one Rml context; one Draw submits the entire context.
+    // A single Draw submits all documents in the same Rml context.
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+    if(View(Page::ending).Presented()){
+        EndingContext();
+        View(Page::ending).Update(elapsed);
+        if(!SecondaryEnding())View(Page::ending).Draw(0);
+        return;
+    }
+#endif
     for(auto& page:pages_)if(page->Presented())page->Update(elapsed);
     if(modal_ && modal_->Presented()){modal_->Update(elapsed);modal_->Draw(0);return;}
     for(auto& page:pages_)if(page->Presented()){page->Draw(0);return;}
 }
 void RmlCombatPages::PointerMove(float x,float y){
 #ifdef PAL4_ANDROID_DUAL_SCREEN
-    if(modal_ && SecondaryCombatVisible()){PointerCancel();return;}
+    if(SecondaryEnding() || (modal_ && SecondaryCombatVisible())){PointerCancel();return;}
 #endif
     if(modal_){modal_->PointerMove(x,y);return;}
     if(captured_){pages_[*captured_]->PointerMove(x,y);return;}
@@ -118,7 +140,7 @@ void RmlCombatPages::PointerMove(float x,float y){
 }
 bool RmlCombatPages::PointerDown(){
 #ifdef PAL4_ANDROID_DUAL_SCREEN
-    if(modal_ && SecondaryCombatVisible())return true;
+    if(SecondaryEnding() || (modal_ && SecondaryCombatVisible()))return true;
 #endif
     if(modal_){modalCaptured_=true;modal_->PointerDown();return true;}
     if(!hovered_)return false;captured_=hovered_;pages_[*captured_]->PointerDown();return true;

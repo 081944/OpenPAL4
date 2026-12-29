@@ -39,6 +39,7 @@ struct Fixture{
 void Run(Rml::Context& context,const Fixture& f){
     pal4::rmlui::Session session(context,f.root.generic_string());
     auto open=[&]{session.Open("p",(f.root/"layouts/Probe.rml").generic_string());};open();
+    Check(session.HoverSequenceFrame("p","A")->image=="a","hover metadata before first update");
     auto frame=[&](const char* name,const char* expected){Rml::ElementList images;session.Element("p",name).QuerySelectorAll(images,"[data-sequence-frame]");unsigned count{};
         for(auto* image:images)if(image->IsVisible()){++count;Check(image->GetAttribute<Rml::String>("data-sequence-frame","")==expected,"shared hover frame differs between consumers");Check(image->GetAttribute<Rml::String>("src","").starts_with("clean-"),"authored frame replaced by source URI");}Check(count==1,"authored sequence paints multiple/no frames");};
     session.AdvanceTime(.16f);context.Update();

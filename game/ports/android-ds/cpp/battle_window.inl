@@ -1,12 +1,16 @@
 // Included after the private RmlCombatFactory::Impl and Encounter definitions.
 bool RmlCombatFactory::ReadBattleHud(BattleHud& hud) const {
     auto* p=impl_->current.get();
-    if(!p || !p->application || p->pages.View(Page::ending).Presented() ||
-       p->quickView->Presented())return false;
+    if(!p || !p->application || p->quickView->Presented())return false;
     auto& platform=p->application->Platform();
+    auto& start=platform.Start();
+    if(p->pages.SecondaryEnding() && p->ending){
+        hud.mode=BattleHud::ending;
+        if(start.WorldScene())hud.area=start.WorldScene()->Area();
+        return true;
+    }
     auto* live=platform.LiveBattle();
     if(!live)return false;
-    auto& start=platform.Start();
     auto* stage=start.StageEntry();
     if(!stage || !start.WorldScene() || stage->PlayerStage().empty())return false;
     hud.area=start.WorldScene()->Area();
@@ -42,7 +46,7 @@ bool RmlCombatFactory::ReadBattleHud(BattleHud& hud) const {
         auto& m=start.Registry().Monster(token);
         BattleHud::Actor a;
         a.token=token;
-        a.hp=m.CurrentStat(7);
+        a.hp=m.CurrentStat(7); a.maxHp=m.Stat(0);
         a.dead=m.HealthState()==3 || a.hp<=0;
         {
             const auto text=[&](const char* key)->std::string {
@@ -82,7 +86,9 @@ bool RmlCombatFactory::ReadBattleHud(BattleHud& hud) const {
 
 // Crop the original Rml window after presenting the upper screen. The
 // framebuffer and command images are reused until the displayed state changes.
-void RmlCombatFactory::CaptureBattleWindow(BattleHud& hud,int lowerWidth){
+void RmlCombatFactory::CaptureBattleWindow(BattleHud& hud){
+    const auto viewport=SecondaryBattleViewport();
+    const int lowerWidth=viewport.width;
     auto* p=impl_->current.get();
     if(!p || hud.window || lowerWidth<=0)return;
     const bool command=hud.mode<=BattleHud::command || hud.mode==BattleHud::target;
@@ -93,14 +99,16 @@ void RmlCombatFactory::CaptureBattleWindow(BattleHud& hud,int lowerWidth){
         if((hud.window=p->commands->image))return;
     }else if(p->commands && p->commands->pressed)p->commands->Release();
     auto modal=p->pages.SecondaryModal();
-    if(!command && (!modal || !modal->Presented()))return;
-    auto& view=command?*p->commands->view:*modal;
+    const bool ending=hud.mode==BattleHud::ending;
+    if(!ending && !command && (!modal || !modal->Presented()))return;
+    auto& view=ending?p->pages.View(Page::ending):command?*p->commands->view:*modal;
     auto& device=impl_->vulkan.Backend().device();
     if(!device.resourceChangesAllowed() || SelectedRenderTarget(device))return;
-    view.Update(0);
+    if(!ending)view.Update(0);
     const auto region=hud.mode==BattleHud::target?commandControls[hud.selected]:
                       command?"StaticControlPanel":"WinSelect";
-    const auto [x,y,w,h]=view.PhysicalRectangle(region);
+    const auto [x,y,w,h]=ending?std::array<float,4>{0,0,float(lowerWidth),float(viewport.height)}
+                                :view.PhysicalRectangle(region);
     const portable::RenderTextureOptions size{int(std::ceil(w)),int(std::ceil(h)),portable::RenderTextureFormat::rgba8};
     if(size.width<=0 || size.height<=0)return;
     auto& target=p->selectorTarget;
@@ -114,7 +122,13 @@ void RmlCombatFactory::CaptureBattleWindow(BattleHud& hud,int lowerWidth){
     try {
         if(!device.beginFrame({0,0,0,0},error))throw std::runtime_error(error);
         SetRmlVulkanOrigin(renderer,int(std::round(x)),int(std::round(y)));
-        if(command)p->commands->context->Render();
+        if(ending){
+            // Keep the 4:3 page at y=0. Only the victory overlay is centered
+            // in the taller target, including while it fades over the results.
+            view.Draw(0);
+            SetRmlVulkanOrigin(renderer,0,-viewport.VictoryOffset());
+            p->ending->RenderConsole();
+        }else if(command)p->commands->context->Render();
         else rmlui::DrawSecondarySelector(view);
         SetRmlVulkanOrigin(renderer,0,0);
         if(!device.endFrame(error) || !device.present(error) || !device.setRenderTarget(nullptr,error))
@@ -127,11 +141,15 @@ void RmlCombatFactory::CaptureBattleWindow(BattleHud& hud,int lowerWidth){
     }
     hud.window=std::make_shared<BattleHud::Window>(BattleHud::Window{size.width,size.height,target->CapturePixels().rgba});
     if(command)p->commands->image=hud.window;
-    else rmlui::SelectorFor(view).image=hud.window;
+    else if(!ending)rmlui::SelectorFor(view).image=hud.window;
 }
 
 void RmlCombatFactory::HandleBattleTap(const BattleTap& tap){
     auto* p=impl_->current.get();
+    if(p && p->ending && p->pages.SecondaryEnding()){
+        if(tap.kind==BattleTap::advance)p->ending->Key(28u);
+        return;
+    }
     if(!p || !p->application || !impl_->ui.CombatInputActive() ||
        impl_->ui.TutorialVisible() || p->choice.Visible())return;
     auto& platform=p->application->Platform();

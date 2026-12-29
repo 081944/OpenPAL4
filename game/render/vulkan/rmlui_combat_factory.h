@@ -45,7 +45,7 @@ public:
     bool CanUseTouchCommands() const;
 #ifdef PAL4_ANDROID_DUAL_SCREEN
     bool ReadBattleHud(sdl_game::BattleHud&) const;
-    void CaptureBattleWindow(sdl_game::BattleHud&,int lowerWidth);
+    void CaptureBattleWindow(sdl_game::BattleHud&);
     void HandleBattleTap(const sdl_game::BattleTap&);
 #endif
     bool JointAttackPromptVisible() const;

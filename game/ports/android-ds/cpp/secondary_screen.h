@@ -26,6 +26,7 @@ SecondaryFrame BeginSecondaryFrame(const portable::ChapterHost&, bool usePhysica
                                    vulkan::RmlCombatFactory*);
 bool SecondaryFieldHudHidden() noexcept;
 void RouteSecondaryFieldHud(Rml::Context&);
+void LayoutSecondaryToolbar(Rml::Context&, int width, int height);
 void AdvanceSecondaryMovement(portable::ChapterHost&);
 void LimitSecondaryMovement(portable::ModernGamepadPlan&) noexcept;
 bool BeginSecondaryMenu(vulkan::SdlPlayerPlatform&, const std::function<void()>& prepare);

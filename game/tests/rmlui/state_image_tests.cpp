@@ -1,6 +1,7 @@
 #include "../../ui/rmlui/views/state_image.h"
 #include "../../ui/rmlui/views/state_image_transition.h"
 #include "../../ui/rmlui/host/atlas_texture_cache.h"
+#include "../../ui/rmlui/host/texture_source.h"
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ElementInstancer.h>
 #include <filesystem>
@@ -51,7 +52,20 @@ struct Renderer:Rml::RenderInterface {
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>,Rml::Span<const int>)override{return 1;}
     void RenderGeometry(Rml::CompiledGeometryHandle,Rml::Vector2f,Rml::TextureHandle texture)override{if(images.contains(texture))drawn=images.at(texture);}
     void ReleaseGeometry(Rml::CompiledGeometryHandle)override{}
-    Rml::TextureHandle LoadTexture(Rml::Vector2i&,const Rml::String&)override{return 0;}
+    Rml::TextureHandle LoadTexture(Rml::Vector2i& size,const Rml::String& path)override{
+        // Instant state images resolve atlas members through the renderer.
+        if(const auto region=pal4::rmlui::FindAtlasRegion(path)){
+            const auto page=pal4::rmlui::ReadUiTexture({},region->page);
+            Check(page && region->width==1 && region->height==1,"expected one-pixel atlas fixture");
+            pal4::rmlui::ValidateAtlasRegion(*region,page->width,page->height);
+            size={region->logical_width,region->logical_height};
+            const auto offset=(std::size_t(region->y)*page->width+region->x)*4;
+            return GenerateTexture({page->rgba.data()+offset,4},size);
+        }
+        const auto image=pal4::rmlui::ReadUiTexture({},path);if(!image)return 0;
+        size={int(image->width),int(image->height)};
+        return GenerateTexture(image->rgba,size);
+    }
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> pixels,Rml::Vector2i)override{const auto id=Rml::TextureHandle(++uploaded);images[id]={pixels.begin(),pixels.end()};return id;}
     void ReleaseTexture(Rml::TextureHandle texture)override{released+=unsigned(images.erase(texture));}
     void EnableScissorRegion(bool)override{}void SetScissorRegion(Rml::Rectanglei)override{}
@@ -90,7 +104,21 @@ int main()try{
     owner->SetPseudoClass("disabled",false);owner->SetPseudoClass("active",false);owner->SetPseudoClass("hover",false);draw(.5);draw(.66);
     Check(renderer.drawn==std::vector<Rml::byte>({255,0,0,255}),"re-enable returns normal");
     owner->SetClass("chosen",true);draw(.66);draw(.82);Check(renderer.drawn==std::vector<Rml::byte>({0,0,255,255}),"selected uses pressed pose");
-    document->Close();
+    document->Close();context->Update();
+    const auto before=renderer.uploaded;
+    for(unsigned pass=0;pass<2;++pass){
+        auto* tab=context->LoadDocumentFromMemory(
+            "<rml><head></head><body><div id='tab' class='chosen'><pal4-state-image style='display:block;width:10px;height:10px;' "
+            "src-normal='0.tga' src-hover='1.tga' src-pressed='2.tga' src-disabled='3.tga' duration='0'/></div></body></rml>",
+            (directory/"instant.rml").generic_string());
+        Check(tab,"load instant tab");tab->Show();renderer.drawn.clear();draw(1+pass);
+        Check(renderer.drawn==std::vector<Rml::byte>({0,0,255,255}),"instant first draw must be selected");
+        Check(renderer.uploaded==before+1+pass,"load only needed states and reuse on reopen");
+        tab->GetElementById("tab")->SetPseudoClass("disabled",true);draw(1+pass);
+        Check(renderer.drawn==std::vector<Rml::byte>({100,100,100,255}),"instant disabled must override selected");
+        Check(renderer.uploaded==before+2,"disabled texture reused on reopen");
+        tab->Close();context->Update();
+    }
     std::filesystem::create_directories(directory/"sprites");
     const auto atlas=directory/"sprites/atlas-000.tga";
     {
@@ -104,12 +132,20 @@ int main()try{
     std::string keys;
     for(int i=0;i<4;++i)keys+="toolbar/"+std::to_string(i)+".tga\tsprites/atlas-000.tga\t"+std::to_string(i+1)+"\t1\t1\t1\t1\t1\n";
     clock.index.Load(directory.generic_string()+"/",keys);
-    auto* packed=context->LoadDocumentFromMemory("<rml><head><style>pal4-state-image{display:block;width:10px;height:10px;}</style></head><body><div id='packed'><pal4-state-image src-normal='toolbar/0.tga' src-hover='toolbar/1.tga' src-pressed='toolbar/2.tga' src-disabled='toolbar/3.tga' duration='0'/></div></body></rml>",(directory/"test.rml").generic_string());
-    Check(packed,"packed state document");packed->Show();draw(1);
-    Check(renderer.drawn==std::vector<Rml::byte>({50,0,0,255}),"atlas frame zero");
-    packed->GetElementById("packed")->SetPseudoClass("disabled",true);draw(1.1);
-    Check(renderer.drawn==std::vector<Rml::byte>({53,0,0,255}),"atlas frame three");
-    packed->Close();Rml::RemoveContext("state-image-tests");Rml::Shutdown();
+    for(double duration:{0.,.15}){
+        const double start=duration==0?3:4;
+        auto* packed=context->LoadDocumentFromMemory(
+            "<rml><head><style>pal4-state-image{display:block;width:10px;height:10px;}</style></head><body><div id='packed'>"
+            "<pal4-state-image src-normal='toolbar/0.tga' src-hover='toolbar/1.tga' src-pressed='toolbar/2.tga' "
+            "src-disabled='toolbar/3.tga' duration='"+std::to_string(duration)+"'/></div></body></rml>",(directory/"test.rml").generic_string());
+        Check(packed,"packed state document");packed->Show();renderer.drawn.clear();draw(start);
+        Check(renderer.drawn==std::vector<Rml::byte>({50,0,0,255}),"atlas frame zero");
+        packed->GetElementById("packed")->SetPseudoClass("disabled",true);draw(start+.1);
+        if(duration>0)draw(start+.3);
+        Check(renderer.drawn==std::vector<Rml::byte>({53,0,0,255}),"atlas frame three");
+        packed->Close();context->Update();
+    }
+    Rml::RemoveContext("state-image-tests");Rml::Shutdown();
     std::filesystem::remove(atlas);std::filesystem::remove(directory/"sprites");
     Check(renderer.images.empty()&&renderer.released==renderer.uploaded,"all transition textures retired");
     for(unsigned i=0;i<4;++i)std::filesystem::remove(directory/(std::to_string(i)+".tga"));std::filesystem::remove(directory);

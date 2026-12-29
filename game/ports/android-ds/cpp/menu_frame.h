@@ -1,5 +1,6 @@
 #pragma once
 #include "render_hooks.h"
+#include "secondary_screen.h"
 #include "app/sdl/frame_platform.h"
 #include "render/vulkan/rmlui_vulkan_host.h"
 #include "render/vulkan/vulkan_frame_capture.h"
@@ -49,6 +50,7 @@ public:
             } catch (const FrameCaptureAllocationError&) { scene.reset(); }
         }
         routed = bool(scene);
+        if (capture) sdl_game::LayoutSecondaryToolbar(ui.Context(),width,height);
         SetFrameCaptureHooks(device_, [scene,capture] {
             if (capture) capture->Record();
             if (scene) scene->Restore();

@@ -27,6 +27,8 @@ public:
     std::shared_ptr<portable::ControlPageView> RetainView(Page);
 #ifdef PAL4_ANDROID_DUAL_SCREEN
     std::shared_ptr<portable::ControlPageView> SecondaryModal() const { return modal_; }
+    Rml::Context& EndingContext();
+    bool SecondaryEnding() const;
     void SecondaryAction(const portable::ControlPointerEvent& event);
 #endif
     void SetVisible(Page,bool);
@@ -41,6 +43,9 @@ public:
     bool ScrollModal(float steps);
 private:
     static std::size_t Index(Page);
+#ifdef PAL4_ANDROID_DUAL_SCREEN
+    std::unique_ptr<class BattleEnding> ending_;
+#endif
     std::array<std::shared_ptr<portable::ControlPageView>,4> pages_;
     std::array<Input,4> inputs_;
     std::function<void(SoundEvent)> feedback_;

@@ -77,8 +77,10 @@ private:
     std::vector<UiEvent> events_;
     int width_{800}, height_{600};
     std::string asset_root_;
-    std::unordered_map<std::string,std::string> sprites_;
-    std::unordered_map<std::string,std::shared_ptr<portable::UiSequencePlayback>> sequences_;
+    void EnsureSequences() const;
+    mutable bool sequences_loaded_{};
+    mutable std::unordered_map<std::string,std::string> sprites_;
+    mutable std::unordered_map<std::string,std::shared_ptr<portable::UiSequencePlayback>> sequences_;
     void ProcessEvent(Rml::Event& event) override;
     void Layout(Page& page);
 };
