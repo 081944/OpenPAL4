@@ -46,18 +46,39 @@ python3 tools/ci/verify_apks.py \
 
 ## 在线更新与反馈
 
+双屏版从 [PalmMuse/OpenPAL4DS](https://cnb.cool/PalmMuse/OpenPAL4DS) 获取更新清单、
+更新说明和 APK。双屏更新失败时不会回退到普通安卓仓库。普通安卓更新和高清 UI 资源
+仍使用上游 CNB 和 GitHub 双源。
+
 普通版使用 `-Ppal4OnlineUpdates=true`，双屏版单独使用 `-Ppal4DsOnlineUpdates=true`。
-两个开关默认关闭，CI 测试包也关闭更新。更新源沿用启动器的 CNB 和 GitHub 配置，
-只在对应仓库已发布双屏清单和同签名安装包时开启双屏更新。单屏更新开关不会开启双屏更新。
+两个开关默认关闭，CI 测试包也关闭更新。发布支持在线更新的双屏包时开启双屏开关。
 
 | 版本 | 清单路径 | 标签示例 | 已签名更新包示例 |
 | --- | --- | --- | --- |
 | 普通版 | `updates/android.json` | `android-v0.1.27-c28` | `OpenPAL4-Android-0.1.27-arm64-update.apk` |
-| 双屏版 | `updates/android-ds.json` | `android-ds-v0.1.27-c28` | `OpenPAL4-Android-DS-0.1.27-c28.apk` |
+| 双屏版 | `updates/android-ds.json` | `android-ds-v0.2.0-c44` | `OpenPAL4-Android-DS-0.2.0-c44.apk` |
 
 清单字段沿用[安卓发布格式](../../../launcher/ports/android/ANDROID_RELEASE_UPDATES.md)。双屏 APK 文件名中的版本和构建号须与清单一致，
 可选的 `platform` 字段须为 `android-ds`。发布时沿用原应用 ID 和签名。CI 生成的未签名 APK 只能用于测试。
 游戏反馈仍使用 `android` 平台字段，双屏版本号以 `ds-` 开头，不影响应用版本或更新比较。
+
+### 发布双屏更新
+
+1. 在 CNB 的 `main` 分支维护 [双屏更新说明](../../../launcher/versions/android-ds-notes.txt)，
+   最新条目的版本和构建号与 `android.txt`、`android-code.txt` 一致。
+2. 构建启用双屏更新的 `publicRelease`，用原发布密钥签名并核验后，按表中规则命名。
+   在仓库根目录生成清单，例如
+
+   ```sh
+   python3 launcher/ports/android/write_update_manifest.py --android-ds \
+       --apk OpenPAL4-Android-DS-0.2.0-c44.apk --aapt "$(command -v aapt)" \
+       --output build/android-ds.json
+   ```
+
+3. 在 CNB 上用清单的 `tag` 创建 Release，上传清单中 `file` 对应的 APK。
+   核对下载文件大小和 SHA-256 后，将清单提交到 CNB 的 `updates` 分支根目录，
+   文件名为 [android-ds.json](https://cnb.cool/PalmMuse/OpenPAL4DS/-/git/raw/updates/android-ds.json)。
+   仅同步源码不会发布 APK 或上线更新。
 
 ## 平台边界
 

@@ -29,6 +29,7 @@ def check(path, dual, ci, aapt):
         require(dex, "Lorg/pal4/port/VulkanActivity;", True, path)
         require(dex, "secondary_screen", dual, path)
         require(dex, "android-ds", dual, path)
+        require(dex, "https://cnb.cool/PalmMuse/OpenPAL4DS/-/", dual, path)
         for name in CLASSES:
             require(dex, f"Lorg/pal4/port/{name};", dual, path)
         libraries = [n for n in apk.namelist() if n.endswith("/libpal4_android.so")]

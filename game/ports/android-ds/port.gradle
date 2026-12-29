@@ -9,5 +9,6 @@ android {
     }
     sourceSets.main.java.srcDir('../../android-ds/java')
     sourceSets.main.java.include 'org/pal4/port/SecondaryScreen.java', 'org/pal4/port/MapPanel.java',
-        'org/pal4/port/MapArtwork.java', 'org/pal4/port/BattlePanel.java', 'org/pal4/port/BattleArt.java'
+        'org/pal4/port/MapArtwork.java', 'org/pal4/port/BattlePanel.java', 'org/pal4/port/BattleArt.java',
+        'org/pal4/port/ApkUpdateSources.java'
 }

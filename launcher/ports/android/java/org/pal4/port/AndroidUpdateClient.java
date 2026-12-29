@@ -83,12 +83,12 @@ final class AndroidUpdateClient {
 
     static UpdateInfo check(BooleanSupplier cancelled) throws IOException {
         if (!BuildConfig.ONLINE_UPDATES) throw new IOException("未配置在线更新。");
-        UpdateInfo update = firstVerified(UpdateSources.manifests(BuildConfig.UPDATE_CHANNEL), cancelled,
+        UpdateInfo update = firstVerified(ApkUpdateSources.manifests(), cancelled,
             source -> parseIndex(text(open(source, false, cancelled), MAX_INDEX_BYTES)));
         active(cancelled);
         String notes = AndroidUpdateNotes.forUpgrade(BuildConfig.VERSION_CODE, update.versionCode,
             update.versionName, update.releaseNotes, () ->
-                firstVerified(UpdateSources.notes(), cancelled, source -> text(open(source, true, cancelled), 512 * 1024)));
+                firstVerified(ApkUpdateSources.notes(), cancelled, source -> text(open(source, true, cancelled), 512 * 1024)));
         active(cancelled);
         return new UpdateInfo(update.versionCode, update.versionName, update.fileName, update.size,
             update.sha256, update.tag, notes, update.coreVersion);
@@ -169,7 +169,7 @@ final class AndroidUpdateClient {
 
     static int download(Context context, UpdateInfo update, IntConsumer progress,
                         BooleanSupplier cancelled) throws IOException {
-        return firstVerified(UpdateSources.assets(update.tag, update.fileName), cancelled, source -> {
+        return firstVerified(ApkUpdateSources.assets(update.tag, update.fileName), cancelled, source -> {
             progress.accept(0);
             return downloadFrom(context, update, progress, cancelled, source);
         });
