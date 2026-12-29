@@ -62,16 +62,15 @@ export class HashStream {
 
 export function hmacSha1(key: Uint8Array, data: Uint8Array): Uint8Array {
   const mac = cryptoFramework.createMac('HMAC|SHA1');
-  const symKey: cryptoFramework.SymKey = {
-    clearMem: (): void => {},
-    format: 'raw',
-    algName: 'HMAC',
-    getKeySize: (): number => key.length * 8,
-    getEncoded: (): cryptoFramework.DataBlob => ({ data: key })
-  };
-  mac.initSync(symKey);
-  mac.updateSync({ data: data });
-  return new Uint8Array(mac.doFinalSync().data);
+  // Import the protocol key with the SDK instead of emulating a native SymKey.
+  const symKey = cryptoFramework.createSymKeyGenerator('HMAC').convertKeySync({ data: key });
+  try {
+    mac.initSync(symKey);
+    mac.updateSync({ data: data });
+    return new Uint8Array(mac.doFinalSync().data);
+  } finally {
+    symKey.clearMem();
+  }
 }
 
 export function crc32(data: Uint8Array): number {

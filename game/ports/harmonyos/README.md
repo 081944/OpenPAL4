@@ -41,6 +41,14 @@ EntryAbility.onCreate() -> libSDL3.so.provideArkTSObjects(5 个参数)
 - **Steam 资源直下（与 Android 端实现不同）**：Android 端走 Kotlin 的 `SteamCdn`/`SteamDepotDownload`；鸿蒙端用 ArkTS + C++ 独立实现，`entry/src/main/ets/steam/` 负责 CM 登录（账密/手机令牌/扫码）、depot 清单与分块下载、后台 `MODE_DATA_TRANSFER` 保活与单条进度通知、Steam 云存档同步，`entry/src/main/cpp/steam_codec/` 提供 LZMA/zlib 解码，4 MiB 分块只读校验后 `rename` 零拷贝安装。首次引导页与游戏内入口均可选「从 Steam 下载资源」，与本地 `PAL4.pal4data` 导入并存；高清 UI 独立从 Gitee / GitHub Releases 获取，不随 HAP 打包。
 - **2in1 鼠标/键盘输入**：`Index.ets` 的 `onKeyEvent` 将物理键码经 `ohKeyToSdlKey()` 映射后由 `pal4Input.injectKey()` 注入并同步 `SDL_GetKeyboardState()`，规避 SDL3 OHOS 原生键盘回调在 2in1 上不稳定的问题；`onMouse` 转发右键按下/抬起与相对位移到 `libpal4input.so`，右键拖动位移经 `SDL_USEREVENT(code=2)` 直达 `cameraMouseX/Y`，绕开 `sdl2-compat` 丢失 `SDL_MOUSEMOTION.state` 中 `SDL_BUTTON_RMASK` 的问题（左键仍用于场景交互）。
 
+## GitHub Actions 无签名构建
+
+[HarmonyOS VK](https://github.com/betesla/OpenPAL4/actions/workflows/vk-harmonyos.yml) 在 main 的共享游戏代码、鸿蒙移植、构建脚本或版本清单变化时自动运行，也可在 Actions 中选择 Run workflow。产物保留 7 天，在对应运行的 Artifacts 下载 `OpenPAL4-VK-harmonyos-<提交 SHA>`，解压后用 `sha256sum -c SHA256SUMS.txt` 核验 `OpenPAL4-HarmonyOS-arm64-unsigned.hap`。**不包含签名，不能作为已签名的安装包直接分发。** 不需要上传任何开发者密钥。
+
+- Ubuntu 24.04 使用固定摘要的 [6.1.1.280 Linux 命令行工具镜像](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280)。更新时同步核对 [sdk.sh](ci/sdk.sh) 的分卷摘要和项目模型版本。
+- [SDL 栈](ci/sdl.sh) 与 [Bink 解码库](ci/ffmpeg.sh) 从固定版本源码交叉编译。构建脚本或工具链摘要变化后重新生成依赖缓存。OpenAL Soft 与 FreeType 使用和共享 CMake 一致的源码摘要。
+- [原生编译](ci/native.sh) 与 [Hvigor 打包](ci/package.sh) 分步执行，仅在临时副本移除重复的原生编译配置，不修改 DevEco 工程。打包后 [校验器](ci/verify_hap.py) 检查 ZIP、签名区、ArkTS 字节码、ARM64 动态库和 Steam 清单，并拒绝夹带游戏数据和高清 UI 压缩包。CI 不代替签名后的真机验证。
+
 ## 签名与构建
 
 工程已入库不含签名的 `ohos-app/build-profile.json5` 与 `ohos-app/entry/build-profile.json5`（后者已接入原生 CMake），并提供可分发的占位图标 `AppScope/resources/base/media/app_icon.png`（纯代码生成，非游戏资源）。请先按下文准备原生依赖与着色器工具，再进行以下操作：

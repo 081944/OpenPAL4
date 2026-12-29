@@ -38,8 +38,8 @@ export class SteamBackground {
 
   private onCancel = (info: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
     if (this.taskId < 0 || (info.id >= 0 && info.id !== this.taskId)) return;
-    hilog.warn(DOMAIN, TAG, 'continuousTaskCancel id=%{public}d reason=%{public}d detailed=%{public}d',
-      info.id, info.reason, info.detailedReason ?? -1);
+    hilog.warn(DOMAIN, TAG, 'continuousTaskCancel id=%{public}d reason=%{public}d',
+      info.id, info.reason);
     this.taskId = -1;
     this.continuousNotificationId = -1;
     this.stopHeartbeat();
