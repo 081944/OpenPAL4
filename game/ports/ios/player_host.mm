@@ -4,6 +4,7 @@
 
 #include "../apple/apple_player.h"
 #include "ios_window.h"
+#include "landscape_frame.h"
 #include <SDL_syswm.h>
 #include <stdio.h>
 #include <stdexcept>
@@ -126,12 +127,7 @@ static bool PortraitBounds(UIWindowScene *scene) {
 static void FitGameWindow(UIWindow *window) {
     UIWindowScene *scene = window.windowScene;
     if (!scene || scene != gameScene) return;
-    CGRect bounds = scene.coordinateSpace.bounds;
-    if (CGRectIsEmpty(bounds) || bounds.size.width < bounds.size.height) return;
-    if (!CGRectEqualToRect(window.frame, bounds)) window.frame = bounds;
-    // SDL's controller reports the new bounds in points during layout.
-    // The Metal view updates drawableSize in pixels in the same layout pass.
-    [window layoutIfNeeded];
+    pal4::ios::FitLandscapeFrame(window, scene.coordinateSpace.bounds);
 }
 
 @interface PAL4SceneDelegate : UIResponder <UIWindowSceneDelegate>

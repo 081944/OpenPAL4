@@ -1,4 +1,5 @@
 """Run the real UIKit editor in a disposable iPad simulator, without game data."""
+import argparse
 import json
 from pathlib import Path
 import platform
@@ -47,7 +48,7 @@ def diagnostics(documents):
             print("PadTest crash report present but not readable", flush=True)
 
 
-def run():
+def run(extra_check=None):
     # Pick an installed iPad/runtime combination without touching an existing tablet.
     devices = json.loads(sim("list", "devices", "available", "--json"))["devices"]
     runtime, model = next((runtime, device["deviceTypeIdentifier"])
@@ -64,11 +65,12 @@ def run():
             CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
             CFBundleSupportedPlatforms=["iPhoneSimulator"], UIDeviceFamily=[2],
             MinimumOSVersion="15.0", UILaunchScreen={})))
+        extra = ["-DPAL4_EXTRA_SIM_CHECK=1", str(extra_check)] if extra_check else []
         subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang++", "-std=c++20", "-fobjc-arc",
                         "-target", platform.machine()+"-apple-ios15.0-simulator", "-I.",
                         "-framework", "UIKit", "-framework", "Foundation", "-framework", "QuartzCore",
                         "-framework", "CoreGraphics",
-                        str(Path(__file__).with_name("pad_tracking.mm")), "-o", str(app / "PadTest")],
+                        str(Path(__file__).with_name("pad_tracking.mm")), *extra, "-o", str(app / "PadTest")],
                        check=True)
         udid = sim("create", "PadTracking", model, runtime)
         documents = None
@@ -83,6 +85,8 @@ def run():
             print("Launching PadTest", flush=True)
             print(sim("launch", udid, bundle, timeout=300), flush=True)
             await_checks(documents)
+            if extra_check:
+                print("Passed simulator check:", extra_check, flush=True)
         except Exception as error:
             if isinstance(error, subprocess.TimeoutExpired) and error.stdout:
                 output = error.stdout
@@ -96,4 +100,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extra-check", type=Path, help="Objective-C++ source defining void RunExtraChecks()")
+    run(parser.parse_args().extra_check)

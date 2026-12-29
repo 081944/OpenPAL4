@@ -84,6 +84,11 @@ static void CheckDrag(int mode, CGSize size) {
     assert([canvas beginTrackingWithTouch:touch withEvent:nil]);
     [canvas endTrackingWithTouch:touch withEvent:nil];
     assert(!canvas.preview);
+#ifdef PAL4_EXTRA_SIM_CHECK
+    Stage(@"running additional UIKit checks");
+    extern void RunExtraChecks();
+    RunExtraChecks();
+#endif
     Stage(@"PAD_TRACKING_OK");
     std::puts("PAD_TRACKING_OK");
     std::fflush(stdout);

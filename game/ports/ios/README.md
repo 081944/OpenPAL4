@@ -6,6 +6,10 @@
 
 编辑器回归：在装有 iPad 模拟器的 Xcode 主机上，从仓库根目录运行 `python3 -B launcher/ports/ios/tests/run_pad_simulator.py`。脚本只构建独立的 UIKit 测试应用，使用模拟触点验证三页按键的拖动、边界、保存重载和退出预览，不启动游戏。
 
+从竖屏启动器进入游戏时，先请求横屏，最多等待 1 秒，不把竖屏尺寸写入游戏窗口。场景尺寸变化或返回前台时，按当前横屏场景重新布局，由 SDL 同步窗口点坐标和 Metal 像素尺寸。
+
+显示回归：运行 `python3 -B launcher/ports/ios/tests/run_pad_simulator.py --extra-check game/ports/ios/tests/landscape_frame_tests.mm`。在 iPad 模拟器内给 UIKit 视图注入错误的竖屏尺寸，检查纠正后的画面范围、右下角命中以及再次恢复。此测试不加载 SDL 或游戏资源；真机回归还应确认从竖屏进入、切后台返回及横屏再次进入时，标题菜单完整且触摸对位。
+
 ## 配置工程
 
 iOS 单独使用 [ios.txt](../../../launcher/versions/ios.txt) 和 [ios-code.txt](../../../launcher/versions/ios-code.txt)，

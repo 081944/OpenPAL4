@@ -34,12 +34,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Exercise UIKit drag, persistence and preview on iPad Simulator
-        run: python3 -B launcher/ports/ios/tests/run_pad_simulator.py
+      - name: Exercise pad editing and landscape frame recovery on iPad Simulator
+        run: python3 -B launcher/ports/ios/tests/run_pad_simulator.py --extra-check game/ports/ios/tests/landscape_frame_tests.mm
 
   build:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "新增局域网游戏数据互传和存档自动同步，支持双音频 CPK 和旧版散文件。新增场景渲染缩放，界面保持原生分辨率；修复缩放截图裁切及异常中断后的音频暂存回收。请沿用原自签工具与身份覆盖安装，不要卸载旧版。"
+      release_notes: "修复从竖屏启动器进入横屏游戏后画面裁切、右侧黑屏和底部菜单显示不全的问题，切回前台时重新校正画面。请沿用原自签工具和签名身份覆盖安装，不要卸载旧版。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}
