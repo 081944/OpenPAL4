@@ -12,7 +12,7 @@ class ApkUpdateSourcesTest {
             val file = "OpenPAL4-Android-DS-0.2.0-c44.apk"
             assertEquals("android-ds", BuildConfig.UPDATE_CHANNEL)
             assertArrayEquals(arrayOf(root + "git/raw/updates/android-ds.json"), ApkUpdateSources.manifests())
-            assertArrayEquals(arrayOf(root + "git/raw/main/launcher/versions/android-ds-notes.txt"), ApkUpdateSources.notes())
+            assertArrayEquals(arrayOf(root + "git/raw/dev/launcher/versions/android-ds-notes.txt"), ApkUpdateSources.notes())
             assertArrayEquals(arrayOf(root + "releases/download/$tag/$file"), ApkUpdateSources.assets(tag, file))
         } else {
             assertEquals("android", BuildConfig.UPDATE_CHANNEL)

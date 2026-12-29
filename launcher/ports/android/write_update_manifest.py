@@ -38,7 +38,7 @@ def release_notes(versions, port, code, notes, channel="android"):
             raise ValueError("Invalid Android history or non-descending version codes")
         if not selected:
             if (match[1], match[2]) != (port, code) or (notes is not None and notes.strip() != body.strip()):
-                raise ValueError("Update the first section of launcher/versions/android-notes.txt for this release")
+                raise ValueError(f"Update the first section of launcher/versions/{archive.name} for this release")
         previous = int(match[2])
         remaining -= len(section.strip().encode("utf-16-le")) + (4 if selected else 0)
         if remaining >= 0 or not selected:

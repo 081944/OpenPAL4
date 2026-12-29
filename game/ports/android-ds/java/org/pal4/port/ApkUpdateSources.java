@@ -11,7 +11,7 @@ final class ApkUpdateSources {
     }
 
     static String[] notes() {
-        return new String[] { ROOT + "git/raw/main/launcher/versions/android-ds-notes.txt" };
+        return new String[] { ROOT + "git/raw/dev/launcher/versions/android-ds-notes.txt" };
     }
 
     static String[] assets(String tag, String file) {

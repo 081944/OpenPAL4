@@ -12,6 +12,18 @@
 原来只传 `-Ppal4ApplicationId=org.pal4.port.dual` 的脚本需要切换工程目录，
 以免把普通版装到双屏版的位置。
 
+## CNB 手动构建 Release
+
+在 [PalmMuse/OpenPAL4DS](https://cnb.cool/PalmMuse/OpenPAL4DS) 选择 `dev` 分支，
+点击「构建安卓双屏 Release」。普通推送、合并请求和标签不会触发这条流水线。
+构建使用 8 核 Linux 环境。首次准备 JDK 17、Android SDK 35、NDK、CMake、Gradle、
+SDL 和 FFmpeg 需要额外时间，后续构建可复用镜像与节点上的 Gradle 缓存。
+
+构建任务运行单元测试，编译 `publicRelease` 并检查应用 ID、ARM64 原生库、双屏更新源和版本说明。
+产物使用 `org.pal4.port.dual`，开启双屏在线更新，关闭调试，不含游戏数据。
+在本次提交的附件中下载 `*-arm64-unsigned.apk` 和同名的 `.sha256`，保留 14 天。
+候选包须先签名才能安装。构建本身不会创建公开 Release 或改动 `updates` 分支。
+
 ## GitHub Actions 测试包
 
 推送到 `dev` 不会自动构建。手动构建完成后，在 [Dev full build](../../../.github/workflows/dev-build.yml)
@@ -64,7 +76,7 @@ python3 tools/ci/verify_apks.py \
 
 ### 发布双屏更新
 
-1. 在 CNB 的 `main` 分支维护 [双屏更新说明](../../../launcher/versions/android-ds-notes.txt)，
+1. 在 CNB 的 `dev` 分支维护 [双屏更新说明](../../../launcher/versions/android-ds-notes.txt)，
    最新条目的版本和构建号与 `android.txt`、`android-code.txt` 一致。
 2. 构建启用双屏更新的 `publicRelease`，用原发布密钥签名并核验后，按表中规则命名。
    在仓库根目录生成清单，例如

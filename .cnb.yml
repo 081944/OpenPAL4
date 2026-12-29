@@ -1,0 +1,28 @@
+dev:
+  web_trigger_android_ds:
+    - name: Android DS · ARM64
+      runner:
+        cpus: 8
+      env:
+        CMAKE_BUILD_PARALLEL_LEVEL: "8"
+      docker:
+        build:
+          dockerfile: .cnb/android-ds.Dockerfile
+          by:
+            - tools/ci/prepare-android.sh
+            - game/ports/android/build-bink-ffmpeg.sh
+        volumes:
+          - /root/.gradle/caches:copy-on-write
+      stages:
+        - name: 构建并校验双屏 publicRelease
+          timeout: 90m
+          script: bash .cnb/android-ds.sh
+        - name: 上传 APK 和 SHA-256 到当前提交
+          image: cnbcool/attachments:latest
+          settings:
+            type: UPLOAD
+            commit: ${CNB_COMMIT}
+            ttl: 14
+            attachments:
+              - "build/cnb-apk/*.apk"
+              - "build/cnb-apk/*.sha256"

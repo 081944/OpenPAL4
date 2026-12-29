@@ -1,0 +1,6 @@
+branch:
+  - reg: ^dev$
+    buttons:
+      - name: 构建安卓双屏 Release
+        description: 编译 ARM64 正式版候选包，未签名 APK 和 SHA-256 在提交附件中保留 14 天。
+        event: web_trigger_android_ds
