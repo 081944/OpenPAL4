@@ -2584,7 +2584,16 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #ifdef PAL4_SWITCH_LAUNCHER_OVERLAY
                     if(switchOverlay && switchOverlay->Handle(event))continue;
 #endif
-                    if(feedback && feedback->HandleEvent(event,window))continue;
+                    if(feedback && feedback->HandleEvent(event,window)){
+#ifdef __SWITCH__
+                        // Feedback consumes SDL events but the game also polls
+                        // the pad. Don't pass the close press on to the title
+                        // menu (B exits the game) or the scene underneath.
+                        if(!feedback->IsOpen() && event.type==SDL_CONTROLLERBUTTONDOWN)
+                            (void)controller.Sample();
+#endif
+                        continue;
+                    }
 #endif
 #if defined(__ANDROID__) || defined(__APPLE__)
                     if(event.type==SDL_KEYDOWN || event.type==SDL_MOUSEBUTTONDOWN ||
@@ -3588,6 +3597,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     if(pad.next_category.pressed)(void)rmlSystemViews->Gamepad(Action::next_child);
                 }
                 const bool select=controller.Button(SDL_CONTROLLER_BUTTON_BACK,6),start=controller.Button(SDL_CONTROLLER_BUTTON_START,7);
+                bool selectBack=select && !previous_select;
                 // Only accelerate a live,
                 // linear scene script; field controls and combat keep X.
                 const auto storySpeedAvailable=[&] {
@@ -3677,6 +3687,15 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 // it, Back follows modal Esc and Start opens the original F7 page.
                 if(GamepadPolicy::field_shortcuts){
                 if(GamepadPolicy::return_to_dev_launcher && select && start) running=false;
+#ifdef __SWITCH__
+                else if(select && start) {
+                    selectBack=false;
+                    // A pair of Joy-Cons can report Plus before Minus. Coalesce
+                    // the sampled chord with the event-driven capture request.
+                    if(feedback && !(previous_select && previous_start))
+                        feedback->RequestControllerCapture();
+                }
+#endif
                 else {
                     if(!minigameInput && select && !previous_select) {
                         if(ui.TutorialVisible()) ui.Confirm();
@@ -3716,7 +3735,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 }
                 previous_up=sampledPad.up;previous_down=sampledPad.down;previous_left=sampledPad.left;previous_right=sampledPad.right;
                 previousSystemDirections=systemDirections;
-                bool confirm=key_a || pad.confirm.pressed;bool back=key_b || pad.cancel.pressed || (!started && select&&!previous_select);
+                bool confirm=key_a || pad.confirm.pressed;bool back=key_b || pad.cancel.pressed || (!started && selectBack);
 #if defined(__ANDROID__) || defined(PAL4_IOS)
                 confirm=confirm || (touchField && touchA);
 #endif

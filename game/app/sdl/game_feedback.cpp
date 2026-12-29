@@ -16,6 +16,7 @@
 #include <utility>
 #ifdef __SWITCH__
 #include <switch.h>
+#include "../../ports/switch/feedback_keyboard.h"
 #include "../../ports/switch/tap.h"
 #endif
 
@@ -86,21 +87,6 @@ std::string Summary(const FeedbackSnapshot& snapshot){
     }
     return info.str();
 }
-#ifdef __SWITCH__
-std::optional<std::string> SwitchText(int field,const std::string& initial){
-    SwkbdConfig keyboard{};
-    if(R_FAILED(swkbdCreate(&keyboard,0)))return {};
-    swkbdConfigMakePresetDefault(&keyboard);
-    swkbdConfigSetInitialText(&keyboard,initial.c_str());
-    swkbdConfigSetGuideText(&keyboard,field==1?"Tester nickname":field==3?"Marker note":"Feedback comment");
-    swkbdConfigSetStringLenMax(&keyboard,field==1?64:field==3?256:400);
-    std::array<char,1601> buffer{};
-    const auto result=swkbdShow(&keyboard,buffer.data(),buffer.size());
-    swkbdClose(&keyboard);
-    if(R_FAILED(result))return {};
-    return std::string(buffer.data());
-}
-#endif
 }
 
 GameFeedback::GameFeedback(Rml::Context& context,std::filesystem::path profile)
@@ -160,6 +146,14 @@ bool GameFeedback::HandleEvent(const SDL_Event& event,SDL_Window* window){
     if(was_open && !view_.IsOpen())SetAndroidFeedbackVisible(false);
     return consumed;
 #elif defined(__SWITCH__)
+    // SDL names buttons by position. Match the player's Nintendo A/B mapping
+    // without changing the original event seen by the game.
+    if (view_.IsOpen() && (event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP)) {
+        auto mapped=event;
+        if (event.cbutton.button==SDL_CONTROLLER_BUTTON_B) mapped.cbutton.button=SDL_CONTROLLER_BUTTON_A;
+        else if (event.cbutton.button==SDL_CONTROLLER_BUTTON_A) mapped.cbutton.button=SDL_CONTROLLER_BUTTON_B;
+        return view_.HandleEvent(mapped,window);
+    }
     // Feedback consumes normalized contacts before the game pointer pass.
     if ((event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) &&
         event.button.which==SDL_TOUCH_MOUSEID) {
@@ -183,7 +177,7 @@ void GameFeedback::Tick(){
     }
 #elif defined(__SWITCH__)
     if(const int field=view_.TakeEditField())
-        if(auto text=SwitchText(field,view_.FieldText(field)))view_.SetFieldText(field,std::move(*text));
+        if(auto text=switch_game::EditFeedbackText(field,view_.FieldText(field)))view_.SetFieldText(field,std::move(*text));
 #endif
     // Also drain the edit on the frame the sheet closes, even without a submission.
     if(view_.TakeNicknameChange() && nickname_!=view_.FieldText(1)){

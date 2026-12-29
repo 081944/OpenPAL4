@@ -49,8 +49,8 @@ function(pal4_add_switch_vulkan_game)
         target_sources(pal4_switch_vulkan_game PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
             "${root}/launcher/ports/switch/debug_overlay.cpp")
         if(PAL4_SWITCH_DEV_CONTROL)
-            set_property(SOURCE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/vulkan_player_host.cpp"
-                APPEND PROPERTY COMPILE_DEFINITIONS PAL4_SWITCH_DEV_CONTROL=1)
+            # The SDL input loop and the host must agree on the development exit chord.
+            target_compile_definitions(pal4_switch_vulkan_game PRIVATE PAL4_SWITCH_DEV_CONTROL=1)
         endif()
     endif()
     target_sources(pal4_switch_vulkan_game PRIVATE

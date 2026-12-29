@@ -24,6 +24,7 @@ class FeedbackView final {
     FeedbackView(const FeedbackView &) = delete;
     FeedbackView &operator=(const FeedbackView &) = delete;
     bool HandleEvent(const SDL_Event &, SDL_Window *);
+    void RequestCapture();
     bool TakeCaptureRequest();
     void Open(std::shared_ptr<const std::vector<std::uint8_t>>, int width, int height, std::string summary,
               std::string nickname);

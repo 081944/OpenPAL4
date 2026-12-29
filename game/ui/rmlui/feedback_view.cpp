@@ -589,6 +589,7 @@ bool FeedbackView::HandleEvent(const SDL_Event &e, SDL_Window *window) {
         return true;
     return false;
 }
+void FeedbackView::RequestCapture() { if (!impl_->open) impl_->capture = true; }
 bool FeedbackView::TakeCaptureRequest() { return std::exchange(impl_->capture, false); }
 void FeedbackView::Open(std::shared_ptr<const std::vector<std::uint8_t>> pixels, int w, int h,
                         std::string summary, std::string nickname) {
