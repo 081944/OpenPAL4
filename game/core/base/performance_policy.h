@@ -60,11 +60,24 @@ inline constexpr Policy windows=desktop;
 inline constexpr Policy linuxDesktop=desktop;
 inline constexpr Policy macOS=fallback;
 inline constexpr Policy iOS=fallback;
+// [PAL4_OHOS 启用] 鸿蒙 Maleoon 驱动上 linear tiling 上传要排空整条图形队列，
+// 因此与 Android 共用移动预算但强制 UI 与场景缓存都走 optimal tiling + fence 异步上传。
+inline constexpr Policy ohos={.leaderClipBytes=android.leaderClipBytes,
+    .leaderMovementWarmBytes=android.leaderMovementWarmBytes,
+    .retainLeaderMovement=android.retainLeaderMovement,
+    .patrolBytes=android.patrolBytes,.patrolMemberBytes=android.patrolMemberBytes,.patrolReads=android.patrolReads,
+    .reuseUploads=android.reuseUploads,.reuseEffects=android.reuseEffects,
+    .preferOptimalCached=true,.preferOptimalUi=true,
+    .uploadBudgetBytes=android.uploadBudgetBytes,.uploadSlots=android.uploadSlots,.uploadMaxBytes=android.uploadMaxBytes,
+    .effectTextureSlots=android.effectTextureSlots,.effectTextureMaxBytes=android.effectTextureMaxBytes,
+    .warmTextureBytes=android.warmTextureBytes,.warmTextureFrames=android.warmTextureFrames};
 
 #if defined(__SWITCH__)
 inline constexpr auto policy=handheld;
 #elif defined(__ANDROID__)
 inline constexpr auto policy=android;
+#elif defined(PAL4_OHOS)
+inline constexpr auto policy=ohos;
 #elif defined(_WIN32)
 inline constexpr auto policy=windows;
 #elif defined(__linux__)

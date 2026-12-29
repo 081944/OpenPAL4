@@ -941,7 +941,10 @@ void LibrwActorRenderer::RenderSubset(std::span<const portable::DrawAppearance> 
             if(!std::isfinite(distance)||distance<0)InvalidQueueDistance("actor queue: invalid distance","RenderSubset.queue",impl_->actor,i,impl_->originalPose,numeric,point,cameraPosition,distance);
             candidates.emplace_back(i,distance);
         }
-        for(auto [atomic,distance]:candidates){
+        // Clang 15 (HarmonyOS NDK) cannot capture structured bindings in lambdas.
+        for(const auto& candidate:candidates){
+            const auto atomic=candidate.first;
+            const auto distance=candidate.second;
             if(impl_->stats.original_alpha_queue[atomic]){
                 const auto range=pose->Freeze(*impl_->native,atomic,material);
                 enqueue(pose,range,atomic,distance);

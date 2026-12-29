@@ -2,6 +2,7 @@
 #include "core/effects/particle_frame_algorithms.h"
 #include "core/math/pc24_arithmetic.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <bit>
 #include <algorithm>
@@ -19,6 +20,20 @@ using particle_frame_detail::StateFloat;
 using particle_frame_detail::ExternalFloat;
 using particle_frame_detail::WriteExternalFloat;
 using detail::Pc24;
+
+#ifdef PAL4_OHOS
+// HarmonyOS defaults to a reduced emission budget to keep the 30 FPS cap
+// stable on mobile thermals. Only the local emission cap is scaled; existing
+// particles keep simulating/rendering in the exact original format.
+// PAL4_PARTICLE_BUDGET=100 restores full original density.
+int ParticleBudgetPercent() {
+    if (const char* value = std::getenv("PAL4_PARTICLE_BUDGET"); value && *value) {
+        const int parsed = std::atoi(value);
+        if (parsed >= 25 && parsed <= 100) return parsed;
+    }
+    return 75;
+}
+#endif
 
 float ScaleRandomSample(std::int32_t sample, float center, float radius) {
     // 64748C..6474AA and646B6A..646B90: each arithmetic instruction runs
@@ -600,6 +615,9 @@ bool ParticleVisualObject::EmitParticles(
         state.WriteWord(12u, static_cast<std::uint32_t>(
                                  std::max(remaining, 0)));
     }
+#ifdef PAL4_OHOS
+    limit = std::max(1, limit * ParticleBudgetPercent() / 100);
+#endif
     const auto active = static_cast<std::int32_t>(state.ReadWord(208u));
     if (active >= limit) return true;
 

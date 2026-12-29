@@ -28,7 +28,15 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#ifdef PAL4_OHOS
+#include <fstream>
+#include <string>
+#endif
 namespace pal4::rmlui {
+#ifdef PAL4_OHOS
+namespace {std::string g_control_page_trace_path;}
+void SetControlPageTracePath(std::string path){g_control_page_trace_path=std::move(path);}
+#endif
 namespace {
 void UpgradeViewport(Rml::ElementDocument& document,bool smith){
     // Older converted packages already have trade-viewport but anchor the
@@ -354,7 +362,12 @@ class ControlPage final:public portable::ControlPageView,public std::enable_shar
             content->SetProperty("position","relative");content->SetProperty("display","block");content->SetProperty("height","auto");
         }}
         for(const auto& [name,p]:panels_){rich_[name]=std::make_unique<RichTextViewport>(session_,assets_,"controls",name);rich_[name]->Prepare(p,"");}
-        for(auto& [name,state]:list_state_)lists_[name]=std::make_shared<ControlListViewport>(session_,assets_,layout_,name,state,[this,name](auto kind,int row){if(input_){const auto callback=input_;callback({kind,name,x_,y_,row});}if(kind==portable::ControlPointerEvent::Kind::activate&&list_state_.at(name).selected>=0)Feedback(name,SoundEvent::SelectionChanged);},[this](const auto& event){if(quantity_input_){const auto callback=quantity_input_;callback(event);}});
+        // Clang 15 (HarmonyOS NDK) cannot capture structured bindings in lambdas.
+        for(auto& entry:list_state_){
+            const auto& name=entry.first;
+            auto& state=entry.second;
+            lists_[name]=std::make_shared<ControlListViewport>(session_,assets_,layout_,name,state,[this,name](auto kind,int row){if(input_){const auto callback=input_;callback({kind,name,x_,y_,row});}if(kind==portable::ControlPointerEvent::Kind::activate&&list_state_.at(name).selected>=0)Feedback(name,SoundEvent::SelectionChanged);},[this](const auto& event){if(quantity_input_){const auto callback=quantity_input_;callback(event);}});
+        }
         for(auto& [name,list]:lists_)list->SetQuantityRepeat(quantity_repeat_);
         for(const auto& copy:copies_)session_.CopyControl("controls",copy.source,copy.name,copy.parent);
         for(const auto& [name,parent]:parents_)session_.ReparentControl("controls",name,parent);
@@ -489,6 +502,20 @@ public:
         session_.DrainEvents();
         hud_.suspended=true;
     }
+    // [PAL4_OHOS 启用] 保留已加载的 RML 文档与 PNG 贴图，仅切换可见性，避免冷启动重复解码。
+    void SetHidden(bool hidden)override{
+        const auto keep=weak_from_this().lock();
+        if(hidden){
+            if(!state_.document_open)return;
+            PointerCancel();++choice_revision_;state_.presented=false;
+            session_.SetPageVisible("controls",false);
+        }else{
+            if(!state_.document_open){SetPresented(true);return;}
+            state_.presented=true;
+            session_.SetPageVisible("controls",true);
+            session_.Document("controls").PullToFront();
+        }
+    }
     bool Presented()const noexcept override{return state_.presented;}
     void SetSpriteFlippedY(std::string_view name,bool flipped){
         if(auto* sprite=E(std::string(name)).QuerySelector(".sprite.normal")){
@@ -507,7 +534,34 @@ public:
         }
     }
     void SetPosition(std::string_view n,std::array<float,2> position)override{if(!std::isfinite(position[0])||!std::isfinite(position[1]))throw std::invalid_argument("source control position");auto& c=state_.controls[std::string(n)];c.position=position;if(state_.document_open)Apply(std::string(n),c);}
-    void SetSize(std::string_view n,std::array<float,2> size)override{if(!std::isfinite(size[0])||!std::isfinite(size[1])||size[0]<0||size[1]<0)throw std::invalid_argument("source control size");if(root_maximum_&&n==limited_root_){const auto parent=ParentSize(n);const auto& limit=*root_maximum_;size[0]=std::min(size[0],limit[0]*parent[0]+limit[1]);size[1]=std::min(size[1],limit[2]*parent[1]+limit[3]);}const std::string name(n);auto& c=state_.controls[name];c.size=size;if(state_.document_open){Apply(name,c);if(frame_windows_.contains(name))RelayoutFrameChildren(name);}}
+    void SetSize(std::string_view n,std::array<float,2> size)override{if(!std::isfinite(size[0])||!std::isfinite(size[1])||size[0]<0||size[1]<0)throw std::invalid_argument("source control size");if(root_maximum_&&n==limited_root_){const auto parent=ParentSize(n);const auto& limit=*root_maximum_;size[0]=std::min(size[0],limit[0]*parent[0]+limit[1]);size[1]=std::min(size[1],limit[2]*parent[1]+limit[3]);}const std::string name(n);auto& c=state_.controls[name];c.size=size;if(state_.document_open){Apply(name,c);if(frame_windows_.contains(name))RelayoutFrameChildren(name);}
+#ifdef PAL4_OHOS
+        // 结算页 精/气/神 进度条：外层 div 宽度动态变化，但子 sprite 若保持
+        // 固定自然宽度就会溢出父容器、看起来完全不动。让父容器裁剪、子图铺满，
+        // 这样 SetWidth 的宽度变化能真正反映到画面上。
+        if(layout_=="CombatEndingWindow" &&
+           (name.starts_with("ImgHp") || name.starts_with("ImgMp") || name.starts_with("ImgRage"))){
+            auto& e=E(name);
+            e.SetProperty("overflow","hidden");
+            e.SetProperty("clip","always");
+            if(auto* sprite=e.QuerySelector(".sprite.normal")){
+                sprite->SetProperty("width","100%");
+                sprite->SetProperty("height","100%");
+            }
+            if(!g_control_page_trace_path.empty()){
+                const auto* local=e.GetLocalProperty("width");
+                auto* sprite=e.QuerySelector(".sprite.normal");
+                const auto* sprite_width=sprite?sprite->GetLocalProperty("width"):nullptr;
+                std::ofstream trace(g_control_page_trace_path,std::ios::app);
+                if(trace)trace<<"layout="<<layout_<<" name="<<name<<" size="<<size[0]<<"x"<<size[1]
+                    <<" parent="<<ParentSize(name)[0]<<"x"<<ParentSize(name)[1]
+                    <<" local_width="<<(local?local->ToString():"none")
+                    <<" sprite="<<(sprite_width?sprite_width->ToString():"none")
+                    <<"\n";
+            }
+        }
+#endif
+    }
     portable::TextWindowSnapshot FormattedTextSnapshot(std::string_view name)const override{
         if(!state_.document_open)return {};
         const auto found=rich_.find(std::string(name));

@@ -1,4 +1,9 @@
 #pragma once
+// [PAL4_OHOS 启用] 鸿蒙端复用移动端的静态几何缓冲缓存、分页上传与持久化描述符路径，
+// 避免每帧为 DFF 环境层重复分配并上传数千个顶点/索引缓冲。
+#if defined(__SWITCH__) || defined(__ANDROID__) || defined(PAL4_OHOS)
+#define PAL4_VULKAN_STATIC_CACHE 1
+#endif
 #include "atomic_mesh.h"
 #include "vulkan_render_device.h"
 #include "core/effects/effect_render_state.h"
@@ -54,6 +59,13 @@ public:
     void SetProfiling(bool enabled);
     AtomicRasterMetrics Metrics() const noexcept;
     void PrepareShaders();
+    // [PAL4_OHOS 启用] 逐帧预热已创建的全部 render pass（含阴影/离屏 pass）的
+    // 普通/皮肤管线变体；返回 true 表示仍有未编译的变体。
+    // 仅在帧内调用（需 active render pass）。
+    bool WarmupStep(unsigned budget = 2);
+    // [PAL4_OHOS 启用] 首次资源导入后的全量预热：提前创建主/离屏全部渲染通道
+    // 与阴影变体，按 budget 分摊编译；返回剩余未编译变体数（0 表示完成）。
+    unsigned WarmupFullStep(unsigned budget = 8);
 #ifdef __SWITCH__
     // Called once with an idle device before preparing static scene resources.
     void BeginStaticPreparation();

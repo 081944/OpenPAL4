@@ -24,6 +24,31 @@ elseif(WIN32)
     find_program(PAL4_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "${Vulkan_ROOT}/Bin" REQUIRED)
     set(pal4_shader_compiler "${PAL4_GLSLC}" --target-env=vulkan1.2)
     set(pal4_shader_include -mfmt=num)
+# [PAL4_OHOS 路线] 鸿蒙 NDK 使用 Vulkan 1.1 + OHOS WSI 平台宏。
+elseif(PAL4_OHOS)
+    find_library(PAL4_OHOS_VULKAN_LIBRARY vulkan REQUIRED)
+    if(NOT DEFINED PAL4_OHOS_REGENERATE_SHADERS)
+        set(PAL4_OHOS_REGENERATE_SHADERS OFF)
+    endif()
+    if(NOT DEFINED PAL4_OHOS_GENERATED_SHADERS)
+        set(PAL4_OHOS_GENERATED_SHADERS "${CMAKE_CURRENT_LIST_DIR}/../../ports/harmonyos/generated_shaders")
+    endif()
+    # [PAL4_OHOS 路线] 默认直接复制预生成 SPIR-V 中间产物，无需宿主 glslc/python3。
+    if(NOT PAL4_OHOS_REGENERATE_SHADERS)
+        macro(pal4_ohos_prebuilt_shader _out _generated)
+            if(NOT EXISTS "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}")
+                message(FATAL_ERROR "Missing pre-generated HarmonyOS shader: ${PAL4_OHOS_GENERATED_SHADERS}/${_generated}")
+            endif()
+            add_custom_command(OUTPUT "${_out}"
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}" "${_out}"
+                DEPENDS "${PAL4_OHOS_GENERATED_SHADERS}/${_generated}" VERBATIM)
+        endmacro()
+    else()
+        find_program(PAL4_GLSLC NAMES glslc glslc.exe REQUIRED)
+        set(pal4_shader_compiler "${PAL4_GLSLC}" --target-env=vulkan1.1)
+    endif()
+    set(pal4_shader_include -mfmt=num)
 elseif(NOT PAL4_SWITCH_VULKAN)
     message(FATAL_ERROR "Unsupported Vulkan player platform")
 endif()
@@ -74,6 +99,11 @@ elseif(ANDROID)
     add_library(pal4_vulkan_host STATIC vulkan_host.cpp)
     target_compile_definitions(pal4_vulkan_host PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
     target_link_libraries(pal4_vulkan_host PUBLIC "${PAL4_ANDROID_VULKAN_LIBRARY}" android)
+# [PAL4_OHOS 路线] 链接 OHOS 原生 vulkan 库并启用 VK_USE_PLATFORM_OHOS。
+elseif(PAL4_OHOS)
+    add_library(pal4_vulkan_host STATIC vulkan_host.cpp)
+    target_compile_definitions(pal4_vulkan_host PUBLIC VK_USE_PLATFORM_OHOS)
+    target_link_libraries(pal4_vulkan_host PUBLIC "${PAL4_OHOS_VULKAN_LIBRARY}")
 else()
     add_library(pal4_vulkan_host STATIC vulkan_host.cpp)
     target_link_libraries(pal4_vulkan_host PUBLIC Vulkan::Vulkan)
@@ -82,11 +112,15 @@ target_compile_features(pal4_vulkan_host PUBLIC cxx_std_20)
 target_include_directories(pal4_vulkan_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 add_library(pal4_vulkan_render_device STATIC vulkan_render_device.cpp vulkan_render_texture.cpp vulkan_texture_process.cpp)
 set(PAL4_SHADOW_TEXTURE_SPIRV "${CMAKE_CURRENT_BINARY_DIR}/shadow_texture_spirv.inc")
-add_custom_command(OUTPUT "${PAL4_SHADOW_TEXTURE_SPIRV}"
-    COMMAND ${pal4_shader_compiler} ${pal4_shader_include}
-        -o "${PAL4_SHADOW_TEXTURE_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/shadow_texture.comp"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shadow_texture.comp"
-    VERBATIM)
+if(COMMAND pal4_ohos_prebuilt_shader)
+    pal4_ohos_prebuilt_shader("${PAL4_SHADOW_TEXTURE_SPIRV}" "shadow_texture_spirv.inc")
+else()
+    add_custom_command(OUTPUT "${PAL4_SHADOW_TEXTURE_SPIRV}"
+        COMMAND ${pal4_shader_compiler} ${pal4_shader_include}
+            -o "${PAL4_SHADOW_TEXTURE_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/shadow_texture.comp"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shadow_texture.comp"
+        VERBATIM)
+endif()
 set_source_files_properties("${PAL4_SHADOW_TEXTURE_SPIRV}" PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(pal4_vulkan_render_device PRIVATE "${PAL4_SHADOW_TEXTURE_SPIRV}")
 target_include_directories(pal4_vulkan_render_device PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -104,6 +138,9 @@ if(TARGET SDL2::SDL2)
         set(_pal4_sdl_vulkan_host ../../ports/linux/r36s/sdl_host.cpp)
     elseif(ANDROID)
         set(_pal4_sdl_vulkan_host ../../ports/android/app/src/main/cpp/sdl_vulkan_host.cpp)
+    # [PAL4_OHOS 路线] 使用 vkCreateSurfaceOHOS 绑定 SDL3 的 OHNativeWindow。
+    elseif(PAL4_OHOS)
+        set(_pal4_sdl_vulkan_host ../../ports/harmonyos/ohos_sdl_vulkan_host.cpp)
     else()
         set(_pal4_sdl_vulkan_host sdl_desktop_host.cpp)
     endif()
@@ -113,7 +150,10 @@ if(TARGET SDL2::SDL2)
     endif()
     target_compile_features(pal4_vulkan_sdl PUBLIC cxx_std_20)
     target_link_libraries(pal4_vulkan_sdl PUBLIC pal4_vulkan_host SDL2::SDL2)
-    if(NOT ANDROID)
+    if(PAL4_OHOS)
+        target_compile_definitions(pal4_vulkan_sdl PRIVATE VK_USE_PLATFORM_OHOS)
+    endif()
+    if(NOT ANDROID AND NOT PAL4_OHOS)
     add_executable(pal4-vulkan-sdl-host-test ../../tests/vulkan/sdl_vulkan_host_test.cpp)
     target_compile_definitions(pal4-vulkan-sdl-host-test PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(pal4-vulkan-sdl-host-test PRIVATE pal4_vulkan_sdl)
@@ -133,11 +173,15 @@ if(TARGET librw)
     # Embed the specialized vertex modules without changing the player asset set.
     foreach(shader IN ITEMS atomic_skin atomic_particle)
         set(_pal4_vertex_include "${CMAKE_CURRENT_BINARY_DIR}/${shader}_spirv.inc")
-        add_custom_command(OUTPUT "${_pal4_vertex_include}"
-            COMMAND ${pal4_shader_compiler} ${pal4_shader_include}
-                -o "${_pal4_vertex_include}" "${CMAKE_CURRENT_SOURCE_DIR}/${shader}.vert"
-            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}.vert"
-            VERBATIM)
+        if(COMMAND pal4_ohos_prebuilt_shader)
+            pal4_ohos_prebuilt_shader("${_pal4_vertex_include}" "${shader}_spirv.inc")
+        else()
+            add_custom_command(OUTPUT "${_pal4_vertex_include}"
+                COMMAND ${pal4_shader_compiler} ${pal4_shader_include}
+                    -o "${_pal4_vertex_include}" "${CMAKE_CURRENT_SOURCE_DIR}/${shader}.vert"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}.vert"
+                VERBATIM)
+        endif()
         set_source_files_properties("${_pal4_vertex_include}" PROPERTIES HEADER_FILE_ONLY TRUE)
         target_sources(pal4_vulkan_atomic PRIVATE "${_pal4_vertex_include}")
     endforeach()
@@ -366,32 +410,38 @@ if(MSVC)
     target_compile_options(pal4-vulkan-host-test PRIVATE /W4 /utf-8)
 endif()
 endif()
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv"
-    COMMAND ${pal4_shader_compiler}
-        "${CMAKE_CURRENT_SOURCE_DIR}/water_reflection.comp"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv"
-    DEPENDS water_reflection.comp VERBATIM)
+if(COMMAND pal4_ohos_prebuilt_shader)
+    pal4_ohos_prebuilt_shader("${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv" "water_reflection.comp.spv")
+else()
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv"
+        COMMAND ${pal4_shader_compiler}
+            "${CMAKE_CURRENT_SOURCE_DIR}/water_reflection.comp"
+            -o "${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv"
+        DEPENDS water_reflection.comp VERBATIM)
+endif()
 add_custom_target(pal4-vulkan-water-shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/water_reflection.comp.spv")
 foreach(stage vert frag)
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv"
-        COMMAND ${pal4_shader_compiler}
-            "${CMAKE_CURRENT_SOURCE_DIR}/atomic_basic.${stage}"
-            -o "${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv"
-        DEPENDS "atomic_basic.${stage}" VERBATIM)
+    if(COMMAND pal4_ohos_prebuilt_shader)
+        pal4_ohos_prebuilt_shader("${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv" "atomic_basic.${stage}.spv")
+    else()
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv"
+            COMMAND ${pal4_shader_compiler}
+                "${CMAKE_CURRENT_SOURCE_DIR}/atomic_basic.${stage}"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv"
+            DEPENDS "atomic_basic.${stage}" VERBATIM)
+    endif()
     list(APPEND _pal4_basic_shaders "${CMAKE_CURRENT_BINARY_DIR}/atomic_basic.${stage}.spv")
 endforeach()
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/combat_oldtv.frag.spv"
-    COMMAND ${pal4_shader_compiler} "${CMAKE_CURRENT_SOURCE_DIR}/combat_oldtv.frag"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/combat_oldtv.frag.spv"
-    DEPENDS "combat_oldtv.frag" VERBATIM)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/scene_invert.frag.spv"
-    COMMAND ${pal4_shader_compiler} "${CMAKE_CURRENT_SOURCE_DIR}/scene_invert.frag"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/scene_invert.frag.spv"
-    DEPENDS "scene_invert.frag" VERBATIM)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/scene_blur.frag.spv"
-    COMMAND ${pal4_shader_compiler} "${CMAKE_CURRENT_SOURCE_DIR}/scene_blur.frag"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/scene_blur.frag.spv"
-    DEPENDS "scene_blur.frag" VERBATIM)
+foreach(shader IN ITEMS combat_oldtv.frag scene_invert.frag scene_blur.frag)
+    if(COMMAND pal4_ohos_prebuilt_shader)
+        pal4_ohos_prebuilt_shader("${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv" "${shader}.spv")
+    else()
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv"
+            COMMAND ${pal4_shader_compiler} "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv"
+            DEPENDS "${shader}" VERBATIM)
+    endif()
+endforeach()
 add_custom_target(pal4-vulkan-atomic-shaders DEPENDS ${_pal4_basic_shaders}
     "${CMAKE_CURRENT_BINARY_DIR}/combat_oldtv.frag.spv" "${CMAKE_CURRENT_BINARY_DIR}/scene_invert.frag.spv"
     "${CMAKE_CURRENT_BINARY_DIR}/scene_blur.frag.spv")

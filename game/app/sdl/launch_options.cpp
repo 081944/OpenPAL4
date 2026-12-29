@@ -292,7 +292,7 @@ LaunchOptions ParseLaunchOptions(int argc,char** argv,const PlayerHost& host){
         o.test_combat_inputs || o.test_position)))
         throw std::invalid_argument("--test-scene-trap-contact requires two routes and hidden private slot 0");
     const bool conflictingTitleInput=o.test_about_input || o.test_cast_input;
-#elif defined(PAL4_DESKTOP_LINUX) || defined(PAL4_DESKTOP_MACOS)
+#elif defined(PAL4_DESKTOP_LINUX) || defined(PAL4_DESKTOP_MACOS) || defined(PAL4_OHOS)
     const bool conflictingTitleInput=!o.test_title_load.empty();
 #endif
 #if PAL4_SDL_DESKTOP_INPUT

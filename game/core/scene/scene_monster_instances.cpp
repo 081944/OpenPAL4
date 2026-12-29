@@ -61,8 +61,10 @@ struct SceneMonsterInstances::Impl {
             if(!model.timed_patrol)continue;
             const auto* loader=model.actor.clip_loader.target<OriginalAnimationLoader>();
             if(!loader || !loader->store)continue;
+            // Clang 15 (HarmonyOS NDK) cannot capture structured bindings in lambdas.
+            const auto& clips=model.actor.clips;
             const auto has=[&](std::string_view action){
-                return std::any_of(model.actor.clips.begin(),model.actor.clips.end(),
+                return std::any_of(clips.begin(),clips.end(),
                     [&](const auto& clip){return clip.name==action;});
             };
             const auto stand=has("C01")?"C01":"Z01";

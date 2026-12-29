@@ -12,4 +12,8 @@ void HideMovementHudControl(portable::ControlPageView&,bool temporary);
 void SetControlPageRootTopDocked(portable::ControlPageView&,bool top);
 // Flip only the authored background, never its child buttons or hit regions.
 void SetControlPageSpriteFlippedY(portable::ControlPageView&,std::string_view control,bool flipped);
+#ifdef PAL4_OHOS
+// Optional diagnostic trace for dynamic bar sizing on HarmonyOS.
+void SetControlPageTracePath(std::string path);
+#endif
 }

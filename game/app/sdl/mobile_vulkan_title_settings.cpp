@@ -8,8 +8,10 @@ public:
     bool SystemOwnsDisplay() const noexcept override { return true; }
     bool Vsync() const noexcept override { return vsync_; }
     std::string ControllerDescription() const override {
-#ifdef PAL4_IOS
+#if defined(PAL4_IOS)
         return "iOS 系统管理";
+#elif defined(PAL4_OHOS)
+        return "鸿蒙系统管理";
 #else
         return "Android 系统管理";
 #endif

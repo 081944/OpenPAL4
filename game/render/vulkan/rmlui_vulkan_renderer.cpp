@@ -135,6 +135,24 @@ public:
         if(!pending_.batches.empty() && pending_.batches.front().texture==texture->page->image)Flush();
         textures_.Erase(handle);
     }
+    void UpdateTexture(Rml::TextureHandle handle,Rml::Span<const Rml::byte> bytes,Rml::Vector2i size) {
+        const auto* region=textures_.Find(handle);
+        if(!region)throw std::invalid_argument("foreign Vulkan UI texture");
+        auto* image=region->page->image;
+        if(!image||!image->raster)throw std::invalid_argument("foreign Vulkan UI texture");
+        auto* raster=image->raster;
+        if(raster->width!=size.x||raster->height!=size.y||bytes.size()!=std::size_t(size.x)*size.y*4)
+            throw std::invalid_argument("Vulkan UI texture update size mismatch");
+        // Locking through the Vulkan raster driver bumps its revision stamp so
+        // AtomicRaster re-uploads into the existing GPU image instead of
+        // allocating a new texture and waiting on upload retirement.
+        Flush();
+        auto* pixels=raster->lock(0,rw::Raster::LOCKWRITE);
+        if(!pixels)throw std::runtime_error("Vulkan UI raster lock failed");
+        for(int y=0;y<size.y;++y)
+            std::memcpy(pixels+std::size_t(y)*raster->stride,bytes.data()+std::size_t(y)*size.x*4,std::size_t(size.x)*4);
+        raster->unlock(0);
+    }
     void EnableScissorRegion(bool value) override {scissor_=value;}
     void SetScissorRegion(Rml::Rectanglei rect) override {
         const auto area=ProjectionViewport(device_);const int width=logicalWidth_?logicalWidth_:int(area.extent.width),height=logicalHeight_?logicalHeight_:int(area.extent.height);
@@ -155,5 +173,10 @@ std::unique_ptr<Rml::RenderInterface> CreateRmlVulkanRenderer(Host& host,portabl
 }
 void SetRmlVulkanLogicalSize(Rml::RenderInterface& renderer,int width,int height){
     auto* native=dynamic_cast<Renderer*>(&renderer);if(!native)throw std::invalid_argument("foreign Vulkan UI renderer");native->SetLogicalSize(width,height);
+}
+void UpdateRmlVulkanTexture(Rml::RenderInterface& renderer,std::uintptr_t texture,
+                            std::span<const std::uint8_t> rgba,int width,int height){
+    auto* native=dynamic_cast<Renderer*>(&renderer);if(!native)throw std::invalid_argument("foreign Vulkan UI renderer");
+    native->UpdateTexture(texture,{rgba.data(),rgba.size()},{width,height});
 }
 }

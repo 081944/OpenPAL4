@@ -11,7 +11,7 @@
 #include "bsp_backdrop_bounds.h"
 #include "bsp_packet.h"
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
 #include "static_lease_tracker.h"
 #endif
 #include <unordered_map>
@@ -100,7 +100,7 @@ public:
                       const BspPacketBounds&,const std::array<std::uint8_t,4>& color,
                       rw::Texture* light,const std::array<float,4>& scale,float cutoff,int blend,int culling);
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     // Draw only an already-owned, compatible static cache entry. False means
     // the caller must execute the original librw path.
     static bool TrySubmitCachedScene(rw::Atomic&,const std::shared_ptr<void>&,const void*,std::size_t,
@@ -132,7 +132,7 @@ private:
     struct CachedMesh {
         std::weak_ptr<void> lease;
         AtomicMesh mesh;
-#if defined(__ANDROID__) || defined(__SWITCH__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
         CachedClip clip;
 #endif
 #ifdef __SWITCH__
@@ -159,7 +159,7 @@ private:
 #else
     std::unordered_map<const void*,CachedMesh> staticMeshes_;
 #endif
-#if defined(__SWITCH__) || defined(__ANDROID__)
+#ifdef PAL4_VULKAN_STATIC_CACHE
     StaticLeaseTracker staticLeaseTracker_;
 #endif
     // DrawMesh uploads synchronously; retain capacity, never a previous pose.

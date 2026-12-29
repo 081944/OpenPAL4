@@ -250,7 +250,10 @@ struct FeedbackView::Impl {
             Place(el(id), r, font);
             el(id)->SetProperty("line-height", px(r.h - 2));
         };
-#if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_DESKTOP_PANEL)
+#if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_DESKTOP_PANEL) || defined(PAL4_OHOS)
+        // Android/Apple use a native panel; HarmonyOS has a system gesture
+        // strip at the top that swallows touches on the in-canvas launch button,
+        // so the ArkTS control owns the only launch target.
         launch = {};
 #else
         launch = {width / 2.f - 62 * s, 4 * s, 124 * s, 32 * s};
@@ -612,7 +615,7 @@ void FeedbackView::Open(std::shared_ptr<const std::vector<std::uint8_t>> pixels,
     p.Focus(0);
 }
 void FeedbackView::Draw(int w, int h) {
-#if defined(__ANDROID__) || defined(__APPLE__)
+#if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
     if (!impl_->open) return;
 #endif
     if (w <= 0 || h <= 0)

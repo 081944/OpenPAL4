@@ -31,7 +31,15 @@ class SlotList final:public portable::SlotListView,public std::enable_shared_fro
     std::vector<NumberedRowData> rows_;std::array<std::string,10> labels_{};
     portable::SlotListSnapshot state_;bool opened_{},presented_{},down_{},bar_down_{},drag_{};
     int hot_{},pressed_{};
-    float pointer_x_{},pointer_y_{},drag_offset_{},list_width_{},list_height_{};bool dirty_=true;
+    float pointer_x_{},pointer_y_{},drag_offset_{},list_width_{},list_height_{};bool dirty_=true,has_pointer_{};
+    void RefreshHover(){
+        if(!opened_||!has_pointer_)return;
+        const auto size=context_.GetDimensions();
+        const auto pixel=UiViewport(size.x,size.y).ToPixels(pointer_x_,pointer_y_);
+        context_.Update();
+        context_.ProcessMouseMove(int(pixel[0]),int(pixel[1]),0);
+        session_.DrainEvents();
+    }
     void Open(){if(opened_)return;const auto size=context_.GetDimensions();session_.Resize(size.x,size.y);
         selected_row_=-1;
         if(!embedded_)session_.Open(page_,root_+(kind_==portable::SlotListKind::load?"/layouts/LoadWindow.rml":"/layouts/SaveWindow.rml"));opened_=true;if(!embedded_)session_.SetPageVisible(page_,false);
@@ -114,7 +122,7 @@ public:
     void SetPresented(bool value) override{
         const auto keep=weak_from_this().lock();++input_revision_;
         if(!value){PointerCancel();presented_=false;if(opened_){if(!embedded_)session_.Close(page_);opened_=false;context_.Update();DropThumbnails();}return;}
-        Open();if(activated_)activated_();presented_=true;if(!embedded_){session_.SetPageVisible(page_,true);session_.Document(page_).PullToFront();}
+        Open();if(activated_)activated_();presented_=true;if(!embedded_){session_.SetPageVisible(page_,true);session_.Document(page_).PullToFront();}RefreshHover();
     }
     bool Presented() const noexcept override{return presented_;}
     std::uint32_t ImageKey(std::string_view set,std::string_view name) override{
@@ -163,7 +171,7 @@ public:
     void PointerMove(float x,float y) override{
         const auto keep=weak_from_this().lock();
         if(!presented_)return;if(!std::isfinite(x)||!std::isfinite(y))throw std::invalid_argument("invalid load pointer");
-        pointer_x_=x;pointer_y_=y;Build();const auto origin=Origin();const float px=x-origin[0],py=y-origin[1];
+        pointer_x_=x;pointer_y_=y;has_pointer_=true;Build();const auto origin=Origin();const float px=x-origin[0],py=y-origin[1];
         if(drag_){const auto g=Geometry();if(g.track>g.thumb)SetScroll((py-g.up-drag_offset_)/(g.track-g.thumb)*Maximum());}
         if(MobileUiEnabled() && bar_down_){Build();return;}
         if(!drag_&&px>=state_.area[2]&&px<state_.area[3]&&py>=state_.area[0]&&py<state_.area[1]&&!rows_.empty()){
