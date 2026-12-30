@@ -89,5 +89,6 @@ final class AndroidGameSettings {
 
     static void reportSceneSampleMask(Context context, int mask) {
         displaySettings(context).edit().putInt(SAMPLE_MASK, mask & SceneSamples.MASK).apply();
+        ExternalConfigStore.saveDisplaySettings(context, null);
     }
 }

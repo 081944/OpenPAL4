@@ -1,6 +1,7 @@
 package org.pal4.port;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.graphics.Canvas;
@@ -13,6 +14,7 @@ import android.content.res.ColorStateList;
 import android.content.SharedPreferences;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.Button;
@@ -94,19 +96,23 @@ public final class VulkanActivity extends SDLActivity {
     private static native void nativeSetRenderSettings(int fpsLimit, int anisotropy, int distance, int scale);
 
     public boolean saveForceVirtualPad(boolean enabled) {
-        return AndroidGameSettings.displaySettings(this).edit()
+        boolean saved = AndroidGameSettings.displaySettings(this).edit()
             .putBoolean(AndroidGameSettings.FORCE_VIRTUAL_PAD, enabled).commit();
+        if (saved) ExternalConfigStore.saveDisplaySettings(this, getIntent().getStringExtra("storage"));
+        return saved;
     }
 
     // Called on the SDL thread when applying the shared in-game display page.
     // Keep the active Surface and samplers unchanged until the next launch.
     public boolean saveRenderSettings(int fps, int anisotropy, int distance, int scale) {
-        return AndroidGameSettings.displaySettings(this).edit()
+        boolean saved = AndroidGameSettings.displaySettings(this).edit()
             .putInt(AndroidGameSettings.FPS_LIMIT, RenderSettings.fpsLimit(fps))
             .putInt(AndroidGameSettings.ANISOTROPY, RenderSettings.anisotropy(anisotropy))
             .putInt(AndroidGameSettings.RENDER_DISTANCE, RenderSettings.renderDistance(distance))
             .putInt(AndroidGameSettings.RENDER_SCALE_PERCENT, RenderSettings.renderScalePercent(scale))
             .commit();
+        if (saved) ExternalConfigStore.saveDisplaySettings(this, getIntent().getStringExtra("storage"));
+        return saved;
     }
     private int frameRateLimit;
     private static native void nativeSurfaceSize(int width, int height);
@@ -217,7 +223,9 @@ public final class VulkanActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         AndroidCrashReporter.markGameStart(this);
         try {
-            final File gameData = GameDataDirectory.open(this, getIntent().getStringExtra("storage"));
+            final String storage = getIntent().getStringExtra("storage");
+            final File gameData = GameDataDirectory.open(this, storage);
+            ExternalConfigStore.syncOnStartup(this, storage);
             stageShaders();
             final ArrayList<String> args = new ArrayList<>();
             final String parity = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -246,8 +254,10 @@ public final class VulkanActivity extends SDLActivity {
                 allowMenu = true;
                 final boolean feedbackTest = "feedback".equals(parity);
                 final File saveRoot = feedbackTest ? new File(gameData.getParentFile(), "vk-feedback") : gameData.getParentFile();
+                File logDir = new File(saveRoot, "logs");
+                if (!logDir.isDirectory() && !logDir.mkdirs()) logDir = new File(getFilesDir(), "vulkan-logs");
                 Collections.addAll(args, "--data", gameData.getAbsolutePath(), "--save-root", saveRoot.getAbsolutePath(),
-                    "--logs", new File(getFilesDir(), "vulkan-logs").getAbsolutePath());
+                    "--logs", logDir.getAbsolutePath());
                 if (feedbackTest) Collections.addAll(args, "--test-live-teleport");
                 else args.add("--background-save");
                 if (getIntent().getBooleanExtra("continueBackground", false)) {
@@ -274,6 +284,25 @@ public final class VulkanActivity extends SDLActivity {
             oneHit = savedInstanceState.getBoolean(DEBUG_LETHAL);
         }
         scheduleImmersive();
+    }
+
+    private void openSettingsOverlay() {
+        Intent settings = new Intent(this, AndroidLauncherActivity.class);
+        settings.putExtra(AndroidLauncherActivity.EXTRA_OPEN_SETTINGS, true);
+        String storage = getIntent().getStringExtra("storage");
+        if (storage != null) settings.putExtra("storage", storage);
+        startActivity(settings);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                openSettingsOverlay();
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override

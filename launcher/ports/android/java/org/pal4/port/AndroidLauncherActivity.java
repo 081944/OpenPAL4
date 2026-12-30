@@ -31,6 +31,7 @@ import static org.pal4.port.AndroidGameSettings.*;
 
 /** The update installer always delegates the final decision to Android's installer. */
 public final class AndroidLauncherActivity extends Activity {
+    static final String EXTRA_OPEN_SETTINGS = "open_settings";
     private static final String INSTALL_RESULT = "org.pal4.port.INSTALL_RESULT";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     // A slow or offline mirror must not queue ahead of data checks, imports or starting a game.
@@ -44,17 +45,25 @@ public final class AndroidLauncherActivity extends Activity {
     private static final String LAUNCHER_PREFERENCES = "pal4_launcher";
     private static final String THEME_MODE = "theme_mode";
     private enum Launch { CHECK, PLAY, CONTINUE }
+    private boolean settingsOnlyMode;
     private void showDisplaySettings() {
         SharedPreferences prefs = displaySettings(this);
+        Runnable onDismiss = settingsOnlyMode ? () -> {
+            settingsOnlyMode = false;
+            if (!isFinishing() && !isDestroyed()) finish();
+        } : null;
         launcher.showDisplaySettings(showFps(this), prefs.getBoolean(SHOW_FPS_GRAPH, false),
             debugMenuEnabled(this), hideDebugArrow(this), Tilt.read(prefs),
             prefs.getBoolean(MOBILE_UI, true), forceVirtualPad(this), sceneSamples(this),
             prefs.getInt(SAMPLE_MASK, SceneSamples.UNKNOWN), fpsLimit(this), anisotropy(this), renderDistance(this), renderScalePercent(this),
-            (fps, graph, debug, hideArrow, tilt, mobile, forcePad, samples, limit, anisotropy, distance, scale) -> tilt.writeTo(prefs.edit()).putBoolean(SHOW_FPS, fps)
-                .putBoolean(SHOW_FPS_GRAPH, graph).putBoolean(DEBUG_MENU, debug)
-                .putBoolean(HIDE_DEBUG_ARROW, hideArrow)
-                .putBoolean(MOBILE_UI, mobile).putBoolean(FORCE_VIRTUAL_PAD, forcePad).putInt(SCENE_SAMPLES, samples)
-                .putInt(FPS_LIMIT, limit).putInt(ANISOTROPY, anisotropy).putInt(RENDER_DISTANCE, distance).putInt(RENDER_SCALE_PERCENT, scale).apply());
+            (fps, graph, debug, hideArrow, tilt, mobile, forcePad, samples, limit, anisotropy, distance, scale) -> {
+                tilt.writeTo(prefs.edit()).putBoolean(SHOW_FPS, fps)
+                    .putBoolean(SHOW_FPS_GRAPH, graph).putBoolean(DEBUG_MENU, debug)
+                    .putBoolean(HIDE_DEBUG_ARROW, hideArrow)
+                    .putBoolean(MOBILE_UI, mobile).putBoolean(FORCE_VIRTUAL_PAD, forcePad).putInt(SCENE_SAMPLES, samples)
+                    .putInt(FPS_LIMIT, limit).putInt(ANISOTROPY, anisotropy).putInt(RENDER_DISTANCE, distance).putInt(RENDER_SCALE_PERCENT, scale).commit();
+                ExternalConfigStore.saveDisplaySettings(this, requestedStorage());
+            }, onDismiss);
     }
     private State state;
     private AndroidLauncherView launcher;
@@ -138,6 +147,8 @@ public final class AndroidLauncherActivity extends Activity {
         String dataError; // null while unverified, empty when ready
         String resumeStorage; // Only a checkpoint on this verified volume is eligible.
         boolean dataCheckRunning;
+        boolean autoLaunchPending;
+        boolean askedAllFilesPermission;
         long internalBytes = -1, sdBytes = -1;
         String pendingStorage;
         boolean waitingForDataFile;
@@ -198,6 +209,8 @@ public final class AndroidLauncherActivity extends Activity {
         setContentView(launcher);
         AndroidLauncherView.enterFullscreen(getWindow());
         launcher.styleSystemBars(getWindow());
+        ExternalConfigStore.syncOnStartup(this, requestedStorage());
+        settingsOnlyMode = getIntent().getBooleanExtra(EXTRA_OPEN_SETTINGS, false);
         ensureLan();
         if (AndroidUpdateRestart.completed(this)) {
             updateCompleted();
@@ -208,7 +221,12 @@ public final class AndroidLauncherActivity extends Activity {
             failInstall("安装已结束，请重新打开启动器查看更新。");
         }
         refresh();
-        if (retained == null) {
+        if (settingsOnlyMode) {
+            state.autoLaunchPending = false;
+            showDisplaySettings();
+        } else if (retained == null) {
+            state.autoLaunchPending = !INSTALL_RESULT.equals(getIntent().getAction())
+                && !AndroidUpdateRestart.completed(this);
             scanCrashReport();
             checkData();
         }
@@ -232,7 +250,10 @@ public final class AndroidLauncherActivity extends Activity {
             }
         }
         // A removable volume may have been inserted or ejected while we were away.
-        if (!state.busy() && !state.waitingForDataFile && !state.dataCheckRunning) checkData();
+        if (!settingsOnlyMode && !state.busy() && !state.waitingForDataFile && !state.dataCheckRunning) {
+            ExternalConfigStore.syncOnStartup(this, requestedStorage());
+            checkData();
+        }
         refresh();
     }
 
@@ -585,6 +606,14 @@ public final class AndroidLauncherActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+            setIntent(intent);
+            settingsOnlyMode = true;
+            state.autoLaunchPending = false;
+            ExternalConfigStore.syncOnStartup(this, requestedStorage());
+            showDisplaySettings();
+            return;
+        }
         if (AndroidUpdateRestart.completed(this)) updateCompleted();
         else if (INSTALL_RESULT.equals(intent.getAction())) handleResult(intent);
         else if ((intent.hasExtra("storage") || getIntent().hasExtra("storage")) &&
@@ -740,7 +769,22 @@ public final class AndroidLauncherActivity extends Activity {
                 if (importSummary != null)
                     task.show(error.isEmpty() ? importSummary : "已下载，但启动检查未通过：" + error);
                 owner.refresh();
-                if (launch == Launch.CHECK || owner.isFinishing() || owner.isDestroyed()) return;
+                if (launch == Launch.CHECK) {
+                    if (owner.isFinishing() || owner.isDestroyed() || owner.settingsOnlyMode) return;
+                    if (error.isEmpty() && task.autoLaunchPending) {
+                        task.autoLaunchPending = false;
+                        owner.openGame(location, Launch.PLAY);
+                        owner.finish();
+                        return;
+                    }
+                    if (!error.isEmpty() && !GameDataDirectory.hasAllFilesAccess(owner) && !task.askedAllFilesPermission) {
+                        task.askedAllFilesPermission = true;
+                        task.show("请授予「所有文件访问权限」以读取 /sdcard/Games/PAL4/ 游戏数据。");
+                        GameDataDirectory.openAllFilesAccessSettings(owner);
+                    }
+                    return;
+                }
+                if (owner.isFinishing() || owner.isDestroyed()) return;
                 if (!error.isEmpty()) owner.launcher.showHelp(error, owner::pickData);
                 else if (launch == Launch.CONTINUE && !resumeReady) task.show("当前存储位置没有可恢复的后台进度。");
                 else owner.openGame(location, launch);

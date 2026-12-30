@@ -560,10 +560,21 @@ final class AndroidLauncherView extends LinearLayout {
     void showDisplaySettings(boolean showFps, boolean showGraph, boolean debugMenu, boolean hideArrow,
                              AndroidGameSettings.Tilt combatTilt, boolean mobileUi, boolean forceVirtualPad, int samples,
                              int mask, int fpsLimit, int anisotropy, int renderDistance, int renderScalePercent, SaveDisplaySettings save) {
+        showDisplaySettings(showFps, showGraph, debugMenu, hideArrow, combatTilt, mobileUi, forceVirtualPad,
+            samples, mask, fpsLimit, anisotropy, renderDistance, renderScalePercent, save, null);
+    }
+
+    void showDisplaySettings(boolean showFps, boolean showGraph, boolean debugMenu, boolean hideArrow,
+                             AndroidGameSettings.Tilt combatTilt, boolean mobileUi, boolean forceVirtualPad, int samples,
+                             int mask, int fpsLimit, int anisotropy, int renderDistance, int renderScalePercent,
+                             SaveDisplaySettings save, Runnable onDismiss) {
         if (settingsDialog != null) return;
         LauncherSettingsDialog dialog = new LauncherSettingsDialog(this, light);
         settingsDialog = dialog;
-        dialog.setOnDismissListener(ignored -> settingsDialog = null);
+        dialog.setOnDismissListener(ignored -> {
+            settingsDialog = null;
+            if (onDismiss != null) onDismiss.run();
+        });
 
         dialog.bind(showFps, showGraph, debugMenu, hideArrow, combatTilt, mobileUi, forceVirtualPad,
             samples, mask, fpsLimit, anisotropy, renderDistance, renderScalePercent, save);

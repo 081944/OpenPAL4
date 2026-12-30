@@ -115,13 +115,18 @@ final class VirtualPadLayout {
             }
             boolean saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(DATA, json.toString()).putBoolean(ENABLED, true).commit();
-            if (saved) enabled = true;
+            if (saved) {
+                enabled = true;
+                ExternalConfigStore.saveVirtualPad(context, null);
+            }
             return saved;
         } catch (JSONException | ClassCastException e) { return false; }
     }
 
     static boolean clear(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DATA).remove(ENABLED).commit();
+        boolean cleared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DATA).remove(ENABLED).commit();
+        if (cleared) ExternalConfigStore.saveVirtualPad(context, null);
+        return cleared;
     }
 
     void reset(int mode) {
