@@ -91,8 +91,8 @@ android {
         coreLibraryDesugaringEnabled true
     }
     packaging.resources.excludes += ['META-INF/versions/*/OSGI-INF/MANIFEST.MF', 'META-INF/INDEX.LIST']
-    compileSdk 35
-    ndkVersion '27.2.12479018'
+    compileSdk 36
+    ndkVersion '29.0.14206865'
     defaultConfig {
         applicationId providers.gradleProperty('pal4ApplicationId').getOrElse('org.pal4.port')
         manifestPlaceholders.pal4AppLabel = providers.gradleProperty('pal4AppLabel').getOrElse('@string/pal4_launcher_app_name')

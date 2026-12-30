@@ -1,10 +1,10 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position=0)]
     [ValidateSet('prepare','prepare-world','prepare-actor','prepare-level','prepare-arena','prepare-scripts','prepare-media','prepare-roles','prepare-controller','build','deploy','run','stop','status','logs','capture','test')]
     [string]$Action='status',
-    [string]$ToolRoot='H:\PAL4\Tools\android',
-    [string]$OutputRoot='H:\PAL4\objs\pal4-android',
+    [string]$ToolRoot='',
+    [string]$OutputRoot='',
     [string]$Device='',
     [string]$GradleProxy='',
     [ValidateSet('arm64-v8a','x86_64')][string[]]$Abi=@('arm64-v8a','x86_64'),
@@ -32,13 +32,17 @@ param(
     [switch]$NoBundledAssets,
     [switch]$BundledDevelopmentAssets,
     [switch]$OfflineInstaller,
-    [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$')][string]$ApplicationId='org.pal4.port',
+    [switch]$DualScreen,
+    [ValidatePattern('^$|^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$')][string]$ApplicationId='',
     [string]$FfmpegRoot='',
     [string]$Sdl2Root='',
     [string]$SdlMixerRoot=''
 )
 $ErrorActionPreference='Stop'
+if (-not $OutputRoot) { $OutputRoot=Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path 'build\android-vulkan' }
 Import-Module (Join-Path $PSScriptRoot 'adb-device.psm1') -Force
+if (-not $ApplicationId) { $ApplicationId=if ($DualScreen) { 'org.pal4.port.dual' } else { 'org.pal4.port' } }
+$gradleProjectDir=if ($DualScreen) { (Resolve-Path (Join-Path $PSScriptRoot '..\android-ds')).Path } else { $PSScriptRoot }
 $package=$ApplicationId
 $activity='org.pal4.port.VulkanActivity'
 if ($NoBundledAssets -and $BundledDevelopmentAssets) { throw '不能同时指定无资产构建和开发资源打包' }
@@ -51,11 +55,16 @@ if ($assetFree -and $Action -eq 'build') {
     $assets=Join-Path $OutputRoot 'empty-assets'
     if (Test-Path $assets) { throw 'empty-assets 路径已存在，请确认不会打包游戏资产' }
 }
-$sdk=Join-Path $ToolRoot 'sdk'
-$adb=Join-Path $ToolRoot 'platform-tools\adb.exe'
-if (-not (Test-Path $adb)) { $adb=Join-Path $sdk 'platform-tools\adb.exe' }
+$sdk=$env:ANDROID_HOME
+if (-not $sdk -or -not (Test-Path $sdk)) { $sdk=$env:ANDROID_SDK_ROOT }
+if (-not $sdk -or -not (Test-Path $sdk)) { $sdk=Join-Path $ToolRoot 'sdk' }
+$adbCmd=Get-Command adb -ErrorAction SilentlyContinue
+if ($adbCmd) { $adb=$adbCmd.Source }
+elseif (Test-Path (Join-Path $sdk 'platform-tools\adb.exe')) { $adb=Join-Path $sdk 'platform-tools\adb.exe' }
+else { $adb=Join-Path $ToolRoot 'platform-tools\adb.exe' }
 $variant=$BuildType.ToLowerInvariant()
-$apk=Join-Path $OutputRoot "app\outputs\apk\$variant\app-$variant.apk"
+$apkSubDir=if ($DualScreen) { "android-ds\app\outputs\apk\$variant\app-$variant.apk" } else { "app\outputs\apk\$variant\app-$variant.apk" }
+$apk=Join-Path $OutputRoot $apkSubDir
 
 function Invoke-Adb {
     param([string[]]$Arguments)
@@ -161,8 +170,20 @@ switch ($Action) {
         }
     }
     'build' {
-        if (-not $Sdl2Root) { $Sdl2Root=Join-Path $ToolRoot 'downloads/SDL2-2.32.10' }
-        if (-not $SdlMixerRoot) { $SdlMixerRoot=Join-Path $ToolRoot 'downloads/SDL2_mixer-2.8.1' }
+        $workspaceRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
+        $localDeps=Join-Path $workspaceRoot 'deps'
+        if (-not $Sdl2Root) {
+            $candidate=Join-Path $localDeps 'SDL2-2.32.10'
+            $Sdl2Root=if (Test-Path $candidate) { $candidate } else { Join-Path $ToolRoot 'downloads/SDL2-2.32.10' }
+        }
+        if (-not $SdlMixerRoot) {
+            $candidate=Join-Path $localDeps 'SDL2_mixer-2.8.1'
+            $SdlMixerRoot=if (Test-Path $candidate) { $candidate } else { Join-Path $ToolRoot 'downloads/SDL2_mixer-2.8.1' }
+        }
+        if (-not $FfmpegRoot) {
+            $candidate=Join-Path $localDeps 'ffmpeg-bink'
+            if (Test-Path $candidate) { $FfmpegRoot=$candidate }
+        }
         if (-not (Test-Path (Join-Path $Sdl2Root 'android-project/app/src/main/java/org/libsdl/app/SDLActivity.java'))) {
             throw 'Provide the SDL2 2.32.10 source directory with -Sdl2Root.'
         }
@@ -184,24 +205,35 @@ switch ($Action) {
         if (-not (Test-Path (Join-Path $assets 'controllers\JDumy.p4a'))) {throw '先执行prepare-controller准备控制器资源'}
         if (-not (Test-Path (Join-Path $assets 'arena\Q01\N01\manifest.json'))) {throw '先执行prepare-arena -Scene N01准备真实开场场景'}
         }
-        $jdk=Get-ChildItem $ToolRoot -Directory -Filter 'jdk-17*' | Select-Object -First 1
-        if (-not $jdk) { throw "JDK17 not found under $ToolRoot" }
-        $env:JAVA_HOME=$jdk.FullName
+        $jdkPath=$null
+        if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
+            $jdkPath=$env:JAVA_HOME
+        } elseif (Test-Path 'C:\Program Files\Android\Android Studio\jbr\bin\java.exe') {
+            $jdkPath='C:\Program Files\Android\Android Studio\jbr'
+        } else {
+            $jdk=Get-ChildItem $ToolRoot -Directory -Filter 'jdk-17*' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($jdk) { $jdkPath=$jdk.FullName }
+        }
+        if (-not $jdkPath) { throw "JDK17 not found in JAVA_HOME, Android Studio JBR, or $ToolRoot" }
+        $env:JAVA_HOME=$jdkPath
         $env:ANDROID_HOME=$sdk
         $env:ANDROID_SDK_ROOT=$sdk
         $env:Path="$env:JAVA_HOME\bin;$env:Path"
-        $javaTemp=Join-Path $ToolRoot 'tmp'
+        $javaTemp=Join-Path $OutputRoot 'tmp'
         New-Item -ItemType Directory -Force $javaTemp | Out-Null
         # Recent JDK17 selectors use Windows AF_UNIX. A short, non-8.3 path
         # avoids Invalid argument errors in the workstation's default TEMP.
         $env:JAVA_TOOL_OPTIONS="$env:JAVA_TOOL_OPTIONS `"-Djdk.net.unixdomain.tmpdir=$($javaTemp.Replace('\','/'))`"".Trim()
         # Generated workstation paths and proxy configuration are never committed.
-        "sdk.dir=$($sdk.Replace('\','/'))" | Set-Content (Join-Path $PSScriptRoot 'local.properties') -Encoding ascii
-        $arguments=@('--no-daemon','--console=plain','--gradle-user-home',(Join-Path $ToolRoot 'gradle-cache'),
+        "sdk.dir=$($sdk.Replace('\','/'))" | Set-Content (Join-Path $gradleProjectDir 'local.properties') -Encoding ascii
+        $arguments=@('--no-daemon','--console=plain',
             "--max-workers=$BuildWorkers","-Dorg.gradle.jvmargs=-Xmx${JavaHeapMb}m -Dfile.encoding=UTF-8",
             "-Ppal4NativeWorkers=$BuildWorkers",
-            '-p',$PSScriptRoot,"-Ppal4OutputRoot=$($OutputRoot.Replace('\','/'))",
+            '-p',$gradleProjectDir,"-Ppal4OutputRoot=$($OutputRoot.Replace('\','/'))",
             "-Ppal4Assets=$($assets.Replace('\','/'))","-Ppal4Abis=$($Abi -join ',')","-Ppal4ApplicationId=$ApplicationId","assemble$BuildType")
+        if ($ToolRoot -and (Test-Path $ToolRoot)) {
+            $arguments=@('--gradle-user-home',(Join-Path $ToolRoot 'gradle-cache')) + $arguments
+        }
         if ($VersionName) { $arguments+="-Ppal4VersionName=$VersionName" }
         if ($PSBoundParameters.ContainsKey('VersionCode')) { $arguments+="-Ppal4VersionCode=$VersionCode" }
         if ($OfflineInstaller) { $arguments+='-Ppal4OfflineInstaller=true' }
@@ -222,20 +254,33 @@ switch ($Action) {
                 $arguments+=@("-D${scheme}.proxyHost=$($proxyUri.Host)","-D${scheme}.proxyPort=$($proxyUri.Port)")
             }
         }
-        & (Join-Path $ToolRoot 'gradle-8.9\bin\gradle.bat') @arguments
+        $gradleBat=$null
+        $gradleCmd=Get-Command gradle -ErrorAction SilentlyContinue
+        if ($gradleCmd) {
+            $gradleBat=$gradleCmd.Source
+        } elseif ($ToolRoot -and (Test-Path (Join-Path $ToolRoot 'gradle-8.9\bin\gradle.bat'))) {
+            $gradleBat=Join-Path $ToolRoot 'gradle-8.9\bin\gradle.bat'
+        } else {
+            $cachedGradle=Get-ChildItem (Join-Path $env:USERPROFILE '.gradle\wrapper\dists') -Recurse -Filter 'gradle.bat' -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match 'gradle-8\.' } | Select-Object -First 1
+            if ($cachedGradle) { $gradleBat=$cachedGradle.FullName }
+        }
+        if (-not $gradleBat) { throw 'Gradle 8.x not found in PATH, ToolRoot, or ~/.gradle/wrapper/dists' }
+        & $gradleBat @arguments
         if ($LASTEXITCODE -ne 0) { throw 'Android build failed' }
         if ($assetFree) {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive=[System.IO.Compression.ZipFile]::OpenRead($apk)
             try {
-                $compiledShaders=@('atomic_basic.vert','atomic_basic.frag','combat_oldtv.frag') |
+                $compiledShaders=@('atomic_basic.vert','atomic_basic.frag','combat_oldtv.frag','scene_invert.frag','scene_blur.frag') |
                     ForEach-Object { "assets/shaders/$_.spv" }
+                $allowedAssets=$compiledShaders + @('assets/PublicSuffixDatabase.list')
                 foreach ($shader in $compiledShaders) {
                     if (-not $archive.GetEntry($shader)) { throw "Vulkan APK 缺少编译后的着色器：$shader" }
                 }
                 $bundled=@($archive.Entries | Where-Object {
                     $_.FullName.StartsWith('assets/',[StringComparison]::OrdinalIgnoreCase) -and
-                    -not $_.FullName.EndsWith('/') -and $_.FullName -cnotin $compiledShaders
+                    -not $_.FullName.EndsWith('/') -and $_.FullName -cnotin $allowedAssets
                 })
                 if ($bundled.Count) { throw "无游戏资产 APK 包含意外文件：$($bundled[0].FullName)" }
                 $gameFiles=@($archive.Entries | Where-Object { -not $_.FullName.EndsWith('/') -and $_.FullName -match '(?i)\.(cs|csb|cpk|p4[a-z0-9]*)$' })
